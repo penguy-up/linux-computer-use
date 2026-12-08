@@ -1,13 +1,13 @@
 # Deepin Computer Use MCP 服务
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Deepin](https://img.shields.io/badge/Deepin%20OS-V25.2%20Wayland-0078d7.svg)](https://www.deepin.org/)
+[![Deepin](https://img.shields.io/badge/Deepin%20OS-V25.3.0%20Wayland-0078d7.svg)](https://www.deepin.org/)
 [![Compositor](https://img.shields.io/badge/Compositor-Treeland%20(wlroots)-success.svg)](https://github.com/linuxdeepin/treeland)
 [![Version](https://img.shields.io/badge/version-v1.1.0-green.svg)](pyproject.toml)
 
 简体中文 | [English](README.en.md)
 
-专门针对 **Deepin OS V25.2** 及其 **Treeland** Wayland 合成器深度定制的 [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) **Computer Use（计算机交互操作）** 服务。
+专门针对 **Deepin OS V25.3.0** 及其 **Treeland** Wayland 合成器深度定制的 [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) **Computer Use（计算机交互操作）** 服务。
 
 本项目借鉴了 [ilysenko/codex-desktop-linux](https://github.com/ilysenko/codex-desktop-linux) 的整体架构理念，与 [linuxdeepin/treeland](https://github.com/linuxdeepin/treeland) 的 Wayland 原生协议完成深度集成，并针对 Agent 自动化交互中**“不与用户争抢物理鼠标与键盘焦点”**的核心需求提供了完整的原生防抢占与语义直达方案。
 

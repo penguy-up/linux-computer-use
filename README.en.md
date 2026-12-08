@@ -1,13 +1,13 @@
 # Deepin Computer Use MCP Server
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Deepin](https://img.shields.io/badge/Deepin%20OS-V25.2%20Wayland-0078d7.svg)](https://www.deepin.org/)
+[![Deepin](https://img.shields.io/badge/Deepin%20OS-V25.3.0%20Wayland-0078d7.svg)](https://www.deepin.org/)
 [![Compositor](https://img.shields.io/badge/Compositor-Treeland%20(wlroots)-success.svg)](https://github.com/linuxdeepin/treeland)
 [![Version](https://img.shields.io/badge/version-v1.1.0-green.svg)](pyproject.toml)
 
 [简体中文](README.md) | English
 
-A production-ready [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server implementing **Computer Use** specifically tailored for **Deepin OS V25.2** running the **Treeland** Wayland compositor.
+A production-ready [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server implementing **Computer Use** specifically tailored for **Deepin OS V25.3.0** running the **Treeland** Wayland compositor.
 
 Inspired by [ilysenko/codex-desktop-linux](https://github.com/ilysenko/codex-desktop-linux) and deeply integrated with [linuxdeepin/treeland](https://github.com/linuxdeepin/treeland). Now features complete **Non-Disruptive Mode** designed so agents do not compete with or hijack the user's active keyboard focus or physical mouse cursor.
 
