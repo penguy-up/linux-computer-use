@@ -9,6 +9,7 @@ import sys
 import traceback
 from typing import Any, Callable, Coroutine, Dict, List, Optional
 
+from . import __version__
 from .atspi import (
     get_accessibility_tree,
     get_active_window,
@@ -46,7 +47,7 @@ from .windowing import (
 logger = logging.getLogger("deepin_computer_use")
 
 SERVER_NAME = "deepin-computer-use"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = __version__
 PROTOCOL_VERSION = "2024-11-05"
 
 
@@ -489,7 +490,7 @@ class MCPServer:
                 },
             }
 
-        elif method == "notifications/initialized":
+        elif method and method.startswith("notifications/") and "id" not in request:
             return None
 
         elif method == "ping":
@@ -568,16 +569,19 @@ class MCPServer:
             crop_rect = args.get("crop_rect")
             include_cursor = bool(args.get("include_cursor", False))
 
-            data_b64, mime_type, meta = await asyncio.to_thread(
+            res = await asyncio.to_thread(
                 capture_screenshot,
                 max_width=max_w,
                 max_height=max_h,
                 scale=scale,
-                format=fmt,
+                output_format=fmt,
                 quality=quality,
                 crop_rect=crop_rect,
                 include_cursor=include_cursor,
             )
+            data_b64 = res["base64_data"]
+            mime_type = res["mime_type"]
+            meta = {k: v for k, v in res.items() if k not in ("base64_data", "data_url")}
 
             return {
                 "content": [
@@ -739,7 +743,7 @@ class MCPServer:
                 info += " [Focus Guard: window focus restored]"
             return {
                 "content": [{"type": "text", "text": info}],
-                "isError": False,
+                "isError": not ok,
             }
 
         elif name == "type_text":
@@ -766,7 +770,7 @@ class MCPServer:
                 info += " [Focus Guard: focus restored]"
             return {
                 "content": [{"type": "text", "text": info}],
-                "isError": False,
+                "isError": not ok,
             }
 
         elif name == "set_accessibility_text":
@@ -865,7 +869,7 @@ async def run_stdio_server():
     """Run MCP server reading JSON-RPC lines from stdin and writing to stdout."""
     server = MCPServer()
     loop = asyncio.get_running_loop()
-    reader = asyncio.StreamReader()
+    reader = asyncio.StreamReader(limit=16 * 1024 * 1024)
     protocol = asyncio.StreamReaderProtocol(reader)
     await loop.connect_read_pipe(lambda: protocol, sys.stdin)
 
@@ -874,24 +878,52 @@ async def run_stdio_server():
         if not line:
             break
 
-        line_str = line.decode("utf-8").strip()
+        line_str = line.decode("utf-8", errors="replace").strip()
         if not line_str:
             continue
 
         try:
             req = json.loads(line_str)
-            resp = await server.handle_request(req)
-            if resp is not None:
-                out = json.dumps(resp, ensure_ascii=False) + "\n"
-                sys.stdout.write(out)
-                sys.stdout.flush()
-        except Exception as e:
+        except json.JSONDecodeError as e:
             err_resp = {
                 "jsonrpc": "2.0",
                 "id": None,
                 "error": {
                     "code": -32700,
                     "message": f"Parse error: {e}",
+                },
+            }
+            sys.stdout.write(json.dumps(err_resp) + "\n")
+            sys.stdout.flush()
+            continue
+
+        if not isinstance(req, dict):
+            err_resp = {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {
+                    "code": -32600,
+                    "message": "Invalid Request: expected JSON object",
+                },
+            }
+            sys.stdout.write(json.dumps(err_resp) + "\n")
+            sys.stdout.flush()
+            continue
+
+        try:
+            resp = await server.handle_request(req)
+            if resp is not None:
+                out = json.dumps(resp, ensure_ascii=False) + "\n"
+                sys.stdout.write(out)
+                sys.stdout.flush()
+        except Exception as e:
+            logger.error(f"Internal error handling request: {e}\n{traceback.format_exc()}")
+            err_resp = {
+                "jsonrpc": "2.0",
+                "id": req.get("id"),
+                "error": {
+                    "code": -32603,
+                    "message": f"Internal error: {e}",
                 },
             }
             sys.stdout.write(json.dumps(err_resp) + "\n")

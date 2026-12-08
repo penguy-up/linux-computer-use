@@ -8,12 +8,11 @@ import time
 from typing import List, Optional
 
 from ..config import (
-    WAYLAND_DISPLAY,
     WL_COPY_BIN,
     WLRCTL_BIN,
     WTYPE_BIN,
     XDOTOOL_BIN,
-    XDG_RUNTIME_DIR,
+    wayland_env,
 )
 
 # Canonical modifier normalization
@@ -62,6 +61,8 @@ SPECIAL_KEYS_MAP = {
     "insert": "Insert",
     "printscreen": "Print",
     "print": "Print",
+    "plus": "plus",
+    "minus": "minus",
 }
 
 
@@ -123,9 +124,7 @@ def _warmup_virtual_keyboard() -> None:
 
     wtype = WTYPE_BIN or "wtype"
     if wtype:
-        env = dict(os.environ)
-        env["WAYLAND_DISPLAY"] = WAYLAND_DISPLAY
-        env["XDG_RUNTIME_DIR"] = XDG_RUNTIME_DIR
+        env = wayland_env()
         try:
             subprocess.run([wtype, "-M", "shift", "-m", "shift"], env=env, capture_output=True, timeout=1)
             _keyboard_warmed_up = True
@@ -133,22 +132,51 @@ def _warmup_virtual_keyboard() -> None:
             pass
 
 
+def _read_clipboard() -> Optional[str]:
+    """Best-effort read of current UTF-8 Wayland clipboard contents via wl-paste."""
+    try:
+        res = subprocess.run(
+            ["wl-paste", "--no-newline"],
+            env=wayland_env(),
+            capture_output=True,
+            timeout=1,
+        )
+        if res.returncode == 0:
+            return res.stdout.decode("utf-8")
+    except Exception:
+        pass
+    return None
+
+
 def copy_to_clipboard(text: str) -> bool:
     """Copy text to Wayland clipboard using wl-copy (or xclip fallback)."""
-    env = dict(os.environ)
-    env["WAYLAND_DISPLAY"] = WAYLAND_DISPLAY
-    env["XDG_RUNTIME_DIR"] = XDG_RUNTIME_DIR
+    env = wayland_env()
 
     wl_copy = WL_COPY_BIN or "wl-copy"
     try:
-        res = subprocess.run([wl_copy], input=text.encode("utf-8"), env=env, capture_output=True, timeout=2)
+        # Do not use capture_output=True: wl-copy forks a daemon holding stdout/stderr
+        res = subprocess.run(
+            [wl_copy],
+            input=text.encode("utf-8"),
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
         if res.returncode == 0:
             return True
     except Exception:
         pass
 
     try:
-        res = subprocess.run(["xclip", "-selection", "clipboard"], input=text.encode("utf-8"), env=env, capture_output=True, timeout=2)
+        res = subprocess.run(
+            ["xclip", "-selection", "clipboard"],
+            input=text.encode("utf-8"),
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
         if res.returncode == 0:
             return True
     except Exception:
@@ -183,6 +211,9 @@ def type_text(
     if not text:
         return True
 
+    if method == "atspi" and not (app_name and element):
+        raise ValueError("method='atspi' requires both 'app_name' and 'element'")
+
     # 1. Semantic AT-SPI non-disruptive path
     if app_name and element:
         try:
@@ -196,9 +227,7 @@ def type_text(
 
     from ..windowing.treeland import FocusGuard
     with FocusGuard(restore_focus):
-        env = dict(os.environ)
-        env["WAYLAND_DISPLAY"] = WAYLAND_DISPLAY
-        env["XDG_RUNTIME_DIR"] = XDG_RUNTIME_DIR
+        env = wayland_env()
 
         use_clipboard = False
         if method == "clipboard":
@@ -209,13 +238,18 @@ def type_text(
                 use_clipboard = True
 
         if use_clipboard:
+            prev_clip = _read_clipboard()
             if copy_to_clipboard(text):
-                time.sleep(0.02)
                 try:
+                    time.sleep(0.02)
                     press_key("Ctrl+V")
                     return True
                 except Exception:
                     pass
+                finally:
+                    if prev_clip is not None:
+                        time.sleep(0.05)
+                        copy_to_clipboard(prev_clip)
             if method == "clipboard":
                 raise RuntimeError("Failed to inject text via clipboard paste")
 
@@ -273,9 +307,7 @@ def press_key(key_combo: str, restore_focus: bool = False) -> bool:
         _warmup_virtual_keyboard()
         modifiers, key = parse_key_combo(key_combo)
 
-        env = dict(os.environ)
-        env["WAYLAND_DISPLAY"] = WAYLAND_DISPLAY
-        env["XDG_RUNTIME_DIR"] = XDG_RUNTIME_DIR
+        env = wayland_env()
 
         # Prefer wtype with modifier flags
         wtype = WTYPE_BIN or "wtype"

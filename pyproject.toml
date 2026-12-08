@@ -37,5 +37,8 @@ where = ["."]
 include = ["deepin_computer_use*"]
 
 [tool.pytest.ini_options]
-addopts = "-p no:superclaude"
+addopts = "-p no:superclaude -m 'not integration'"
 testpaths = ["tests"]
+markers = [
+    "integration: live desktop integration tests (interacts with Wayland/X11)",
+]

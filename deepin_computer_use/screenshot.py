@@ -20,9 +20,8 @@ from .config import (
     DEFAULT_SCREENSHOT_FORMAT,
     GRIM_BIN,
     MAX_PAYLOAD_BYTES,
-    WAYLAND_DISPLAY,
     WLRCTL_BIN,
-    XDG_RUNTIME_DIR,
+    wayland_env,
 )
 
 # Global screen size cache to avoid expensive full-screen captures
@@ -35,9 +34,7 @@ def get_screen_size(force_refresh: bool = False) -> Tuple[int, int]:
     if _screen_size_cache is not None and not force_refresh:
         return _screen_size_cache
 
-    env = dict(os.environ)
-    env["WAYLAND_DISPLAY"] = WAYLAND_DISPLAY
-    env["XDG_RUNTIME_DIR"] = XDG_RUNTIME_DIR
+    env = wayland_env()
 
     # 1. Fast probe: wlrctl output list (0 disk I/O, sub-10ms)
     wlrctl = WLRCTL_BIN or "wlrctl"
@@ -53,6 +50,7 @@ def get_screen_size(force_refresh: bool = False) -> Tuple[int, int]:
         pass
 
     # 2. Probe using grim one-shot (only if cache is empty)
+    temp_path: Optional[str] = None
     try:
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
             temp_path = tf.name
@@ -60,11 +58,16 @@ def get_screen_size(force_refresh: bool = False) -> Tuple[int, int]:
         subprocess.run(cmd, env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
         with Image.open(temp_path) as img:
             w, h = img.size
-        os.unlink(temp_path)
         _screen_size_cache = (w, h)
         return _screen_size_cache
     except Exception:
         pass
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
 
     # 3. Fallback standard resolution
     _screen_size_cache = (1920, 1080)
@@ -82,9 +85,7 @@ def capture_screenshot_raw(
     Returns: (image_bytes, mime_type, original_width, original_height)
     """
     global _screen_size_cache
-    env = dict(os.environ)
-    env["WAYLAND_DISPLAY"] = WAYLAND_DISPLAY
-    env["XDG_RUNTIME_DIR"] = XDG_RUNTIME_DIR
+    env = wayland_env()
 
     grim = GRIM_BIN or "grim"
     suffix = ".jpg" if output_format.lower() in ("jpeg", "jpg") else ".png"
@@ -95,43 +96,44 @@ def capture_screenshot_raw(
 
     try:
         # 1. Try grim first (fastest Wayland zwlr_screencopy_manager_v1)
-        cmd = [grim]
-        if include_cursor:
-            cmd.append("-c")
-        if geometry:
-            cmd.extend(["-g", geometry])
-        if suffix == ".jpg":
-            cmd.extend(["-t", "jpeg", "-q", str(quality)])
-        else:
-            cmd.extend(["-t", "png"])
-        cmd.append(temp_path)
+        try:
+            cmd = [grim]
+            if include_cursor:
+                cmd.append("-c")
+            if geometry:
+                cmd.extend(["-g", geometry])
+            if suffix == ".jpg":
+                cmd.extend(["-t", "jpeg", "-q", str(quality)])
+            else:
+                cmd.extend(["-t", "png"])
+            cmd.append(temp_path)
 
-        res = subprocess.run(cmd, env=env, capture_output=True, timeout=5)
-        if res.returncode == 0 and os.path.exists(temp_path) and os.path.getsize(temp_path) > 0:
-            with Image.open(temp_path) as img:
-                w, h = img.size
-            with open(temp_path, "rb") as f:
-                data = f.read()
-            if geometry is None:
-                _screen_size_cache = (w, h)
-            return data, mime_type, w, h
-    except Exception:
-        pass
+            res = subprocess.run(cmd, env=env, capture_output=True, timeout=5)
+            if res.returncode == 0 and os.path.exists(temp_path) and os.path.getsize(temp_path) > 0:
+                with Image.open(temp_path) as img:
+                    w, h = img.size
+                with open(temp_path, "rb") as f:
+                    data = f.read()
+                if geometry is None:
+                    _screen_size_cache = (w, h)
+                return data, mime_type, w, h
+        except Exception:
+            pass
 
-    # 2. Fallback: Deepin Screen Recorder CLI
-    try:
-        dsr_cmd = ["deepin-screen-recorder", "-f", "-s", temp_path, "-n"]
-        subprocess.run(dsr_cmd, env=env, capture_output=True, timeout=8)
-        if os.path.exists(temp_path) and os.path.getsize(temp_path) > 0:
-            with Image.open(temp_path) as img:
-                w, h = img.size
-            with open(temp_path, "rb") as f:
-                data = f.read()
-            if geometry is None:
-                _screen_size_cache = (w, h)
-            return data, mime_type, w, h
-    except Exception:
-        pass
+        # 2. Fallback: Deepin Screen Recorder CLI
+        try:
+            dsr_cmd = ["deepin-screen-recorder", "-f", "-s", temp_path, "-n"]
+            subprocess.run(dsr_cmd, env=env, capture_output=True, timeout=8)
+            if os.path.exists(temp_path) and os.path.getsize(temp_path) > 0:
+                with Image.open(temp_path) as img:
+                    w, h = img.size
+                with open(temp_path, "rb") as f:
+                    data = f.read()
+                if geometry is None:
+                    _screen_size_cache = (w, h)
+                return data, mime_type, w, h
+        except Exception:
+            pass
     finally:
         if os.path.exists(temp_path):
             try:

@@ -12,6 +12,9 @@ try:
 except Exception:
     HAVE_ATSPI = False
 
+# Cache of node_id -> AtspiAccessible from the most recent get_accessibility_tree call
+_last_tree_nodes: Dict[int, Any] = {}
+
 
 def list_accessible_apps() -> List[Dict[str, Any]]:
     """List accessible applications on current desktop."""
@@ -83,6 +86,7 @@ def _node_to_dict(
 
     node_counter[0] += 1
     node_id = node_counter[0]
+    _last_tree_nodes[node_id] = accessible
 
     name = accessible.get_name() or ""
     role = accessible.get_role_name() or ""
@@ -159,6 +163,7 @@ def get_accessibility_tree(
     if not HAVE_ATSPI:
         return {"error": "AT-SPI 2.0 is not available in Python environment"}
 
+    _last_tree_nodes.clear()
     desktop = Atspi.get_desktop(0)
     counter = [0]
 
@@ -198,12 +203,18 @@ def get_accessibility_tree(
     }
 
 
-def _find_node_by_selector(accessible: Any, selector: str | int, counter: Optional[List[int]] = None) -> Optional[Any]:
+def _find_node_by_selector(
+    accessible: Any,
+    selector: str | int,
+    counter: Optional[List[int]] = None,
+    current_depth: int = 0,
+    max_depth: int = 12,
+    max_nodes: int = 2000,
+) -> Optional[Any]:
     """Locate an AtspiAccessible by node ID, element name, role, or description."""
+    is_root_call = counter is None and current_depth == 0
     if counter is None:
         counter = [0]
-    counter[0] += 1
-    current_id = counter[0]
 
     # 1. Match by numeric node ID
     target_id: Optional[int] = None
@@ -211,6 +222,15 @@ def _find_node_by_selector(accessible: Any, selector: str | int, counter: Option
         target_id = selector
     elif isinstance(selector, str) and selector.isdigit():
         target_id = int(selector)
+
+    if is_root_call and target_id is not None and target_id in _last_tree_nodes:
+        return _last_tree_nodes[target_id]
+
+    if counter[0] >= max_nodes:
+        return None
+
+    counter[0] += 1
+    current_id = counter[0]
 
     if target_id is not None and current_id == target_id:
         return accessible
@@ -234,13 +254,23 @@ def _find_node_by_selector(accessible: Any, selector: str | int, counter: Option
         if node_name and sel_lower in node_name:
             return accessible
 
-    # Recursively check children
-    for i in range(accessible.get_child_count()):
-        child = accessible.get_child_at_index(i)
-        if child:
-            found = _find_node_by_selector(child, selector, counter)
-            if found:
-                return found
+    # Recursively check children within depth and node bounds
+    if current_depth < max_depth and counter[0] < max_nodes:
+        for i in range(accessible.get_child_count()):
+            if counter[0] >= max_nodes:
+                break
+            child = accessible.get_child_at_index(i)
+            if child:
+                found = _find_node_by_selector(
+                    child,
+                    selector,
+                    counter,
+                    current_depth + 1,
+                    max_depth,
+                    max_nodes,
+                )
+                if found:
+                    return found
 
     return None
 
@@ -336,7 +366,7 @@ def set_element_value(
             # Alternative: delete existing text and insert
             try:
                 txt.delete_text(0, -1)
-                res = txt.insert_text(0, value, len(value))
+                res = txt.insert_text(0, value, len(value.encode("utf-8")))
                 return bool(res or res is None)
             except Exception:
                 pass

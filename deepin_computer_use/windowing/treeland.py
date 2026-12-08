@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import os
 import subprocess
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from ..config import WAYLAND_DISPLAY, WLRCTL_BIN, XDG_RUNTIME_DIR
+from ..config import WLRCTL_BIN, wayland_env
 from .dde_dock import activate_dock_app
 
 
@@ -34,20 +34,43 @@ class FocusGuard:
     def __exit__(self, exc_type, exc_val, exc_tb):
         if self.enabled and (self.orig_app or self.orig_win):
             try:
-                target = self.orig_app or self.orig_win
-                if target:
-                    focus_window(target)
+                if self.orig_win and focus_window(self.orig_win):
+                    return
+                if self.orig_app:
+                    focus_window(self.orig_app)
             except Exception:
                 pass
+
+
+def _resolve_window(target: str) -> Tuple[Optional[str], Optional[str]]:
+    """Find matching (app_id, title) from list_windows by app_id or title substring."""
+    target_low = target.strip().lower()
+    if not target_low:
+        return None, None
+    for win in list_windows():
+        if target_low in win["app_id"].lower() or target_low in win["title"].lower():
+            return win["app_id"], win["title"]
+    return None, None
+
+
+def _build_selectors(target_clean: str, matched_app_id: Optional[str], matched_title: Optional[str]) -> List[str]:
+    """Build ordered wlrctl selector candidates."""
+    candidates: List[str] = []
+    if matched_app_id:
+        candidates.append(f"app_id:{matched_app_id}")
+    if matched_title:
+        candidates.append(f"title:{matched_title}")
+    candidates.append(f"app_id:{target_clean}")
+    candidates.append(f"title:{target_clean}")
+    # Deduplicate while preserving order
+    return list(dict.fromkeys(candidates))
 
 
 def list_windows() -> List[Dict[str, Any]]:
     """List all toplevel windows on Treeland compositor."""
     windows: List[Dict[str, Any]] = []
     wlrctl = WLRCTL_BIN or "wlrctl"
-    env = dict(os.environ)
-    env["WAYLAND_DISPLAY"] = WAYLAND_DISPLAY
-    env["XDG_RUNTIME_DIR"] = XDG_RUNTIME_DIR
+    env = wayland_env()
 
     try:
         res = subprocess.run(
@@ -78,7 +101,7 @@ def list_windows() -> List[Dict[str, Any]]:
 
     # Fallback: wmctrl -l
     try:
-        res = subprocess.run(["wmctrl", "-l", "-x"], capture_output=True, text=True, timeout=2)
+        res = subprocess.run(["wmctrl", "-l", "-x"], env=wayland_env(), capture_output=True, text=True, timeout=2)
         if res.returncode == 0:
             for line in res.stdout.splitlines():
                 parts = line.split(maxsplit=4)
@@ -103,35 +126,13 @@ def focus_window(target: str) -> bool:
         return False
 
     wlrctl = WLRCTL_BIN or "wlrctl"
-    env = dict(os.environ)
-    env["WAYLAND_DISPLAY"] = WAYLAND_DISPLAY
-    env["XDG_RUNTIME_DIR"] = XDG_RUNTIME_DIR
+    env = wayland_env()
 
     # 1. First find window to get exact match
-    windows = list_windows()
-    matched_app_id = None
-    matched_title = None
-
-    for win in windows:
-        if target_clean.lower() in win["app_id"].lower():
-            matched_app_id = win["app_id"]
-            matched_title = win["title"]
-            break
-        elif target_clean.lower() in win["title"].lower():
-            matched_app_id = win["app_id"]
-            matched_title = win["title"]
-            break
+    matched_app_id, matched_title = _resolve_window(target_clean)
 
     # 2. Try wlrctl toplevel focus
-    candidates = []
-    if matched_app_id:
-        candidates.append(f"app_id:{matched_app_id}")
-    if matched_title:
-        candidates.append(f"title:{matched_title}")
-    candidates.append(f"app_id:{target_clean}")
-    candidates.append(f"title:{target_clean}")
-
-    for selector in candidates:
+    for selector in _build_selectors(target_clean, matched_app_id, matched_title):
         try:
             res = subprocess.run(
                 [wlrctl, "toplevel", "focus", selector],
@@ -150,7 +151,7 @@ def focus_window(target: str) -> bool:
 
     # 4. Fallback to wmctrl -a
     try:
-        res = subprocess.run(["wmctrl", "-a", target_clean], capture_output=True, timeout=2)
+        res = subprocess.run(["wmctrl", "-a", target_clean], env=env, capture_output=True, timeout=2)
         if res.returncode == 0:
             return True
     except Exception:
@@ -159,65 +160,41 @@ def focus_window(target: str) -> bool:
     return False
 
 
+def _run_toplevel_action(action: str, target: str) -> bool:
+    """Run a wlrctl toplevel action (close/maximize/minimize) with app_id and title resolution."""
+    target_clean = target.strip()
+    if not target_clean:
+        return False
+
+    wlrctl = WLRCTL_BIN or "wlrctl"
+    env = wayland_env()
+    matched_app_id, matched_title = _resolve_window(target_clean)
+
+    for selector in _build_selectors(target_clean, matched_app_id, matched_title):
+        try:
+            res = subprocess.run(
+                [wlrctl, "toplevel", action, selector],
+                env=env,
+                capture_output=True,
+                timeout=2,
+            )
+            if res.returncode == 0:
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def close_window(target: str) -> bool:
     """Close a window by app_id or title substring."""
-    target_clean = target.strip()
-    wlrctl = WLRCTL_BIN or "wlrctl"
-    env = dict(os.environ)
-    env["WAYLAND_DISPLAY"] = WAYLAND_DISPLAY
-    env["XDG_RUNTIME_DIR"] = XDG_RUNTIME_DIR
-
-    windows = list_windows()
-    matched_app_id = None
-    for win in windows:
-        if target_clean.lower() in win["app_id"].lower() or target_clean.lower() in win["title"].lower():
-            matched_app_id = win["app_id"]
-            break
-
-    selector = f"app_id:{matched_app_id or target_clean}"
-    try:
-        res = subprocess.run(
-            [wlrctl, "toplevel", "close", selector],
-            env=env,
-            capture_output=True,
-            timeout=2,
-        )
-        return res.returncode == 0
-    except Exception:
-        return False
+    return _run_toplevel_action("close", target)
 
 
 def maximize_window(target: str) -> bool:
-    """Maximize a window by app_id or title."""
-    wlrctl = WLRCTL_BIN or "wlrctl"
-    env = dict(os.environ)
-    env["WAYLAND_DISPLAY"] = WAYLAND_DISPLAY
-    env["XDG_RUNTIME_DIR"] = XDG_RUNTIME_DIR
-    try:
-        res = subprocess.run(
-            [wlrctl, "toplevel", "maximize", f"app_id:{target}"],
-            env=env,
-            capture_output=True,
-            timeout=2,
-        )
-        return res.returncode == 0
-    except Exception:
-        return False
+    """Maximize a window by app_id or title substring."""
+    return _run_toplevel_action("maximize", target)
 
 
 def minimize_window(target: str) -> bool:
-    """Minimize a window by app_id or title."""
-    wlrctl = WLRCTL_BIN or "wlrctl"
-    env = dict(os.environ)
-    env["WAYLAND_DISPLAY"] = WAYLAND_DISPLAY
-    env["XDG_RUNTIME_DIR"] = XDG_RUNTIME_DIR
-    try:
-        res = subprocess.run(
-            [wlrctl, "toplevel", "minimize", f"app_id:{target}"],
-            env=env,
-            capture_output=True,
-            timeout=2,
-        )
-        return res.returncode == 0
-    except Exception:
-        return False
+    """Minimize a window by app_id or title substring."""
+    return _run_toplevel_action("minimize", target)

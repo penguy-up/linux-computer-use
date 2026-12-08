@@ -15,6 +15,7 @@ from .config import (
     WTYPE_BIN,
     XDOTOOL_BIN,
     XDG_RUNTIME_DIR,
+    wayland_env,
 )
 
 
@@ -54,6 +55,8 @@ def doctor_report() -> Dict[str, Any]:
         "detail": f"Treeland active: {treeland_running}, WAYLAND_DISPLAY={WAYLAND_DISPLAY}",
     })
 
+    env = wayland_env()
+
     # 3. Screencopy / Grim
     grim_ok = False
     grim_detail = "grim not found"
@@ -77,7 +80,7 @@ def doctor_report() -> Dict[str, Any]:
     wlrctl_detail = "wlrctl not found"
     if WLRCTL_BIN:
         try:
-            res = subprocess.run([WLRCTL_BIN, "toplevel", "list"], capture_output=True, text=True, timeout=3)
+            res = subprocess.run([WLRCTL_BIN, "toplevel", "list"], env=env, capture_output=True, text=True, timeout=3)
             if res.returncode == 0:
                 count = len(res.stdout.splitlines())
                 wlrctl_ok = True
@@ -96,7 +99,7 @@ def doctor_report() -> Dict[str, Any]:
     wtype_detail = "wtype not found"
     if WTYPE_BIN:
         try:
-            res = subprocess.run([WTYPE_BIN, "-k", "Return"], capture_output=True, timeout=2)
+            res = subprocess.run([WTYPE_BIN, "-M", "shift", "-m", "shift"], env=env, capture_output=True, timeout=2)
             if res.returncode == 0:
                 wtype_ok = True
                 wtype_detail = f"Found at {WTYPE_BIN} (Wayland virtual keyboard operational)"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 from pathlib import Path
 
@@ -19,22 +20,23 @@ if VENDOR_DIR.exists() and str(VENDOR_DIR) not in sys.path:
 
 
 def find_executable(name: str) -> str | None:
-    """Find executable by looking in bundled bin first, then system PATH."""
-    # 1. Check bundled bin dir
-    bundled_path = BUNDLED_BIN_DIR / name
-    if bundled_path.is_file() and os.access(bundled_path, os.X_OK):
-        return str(bundled_path)
-
-    # 2. Check system PATH
+    """Find executable by checking system PATH and standard dirs first, then bundled bin on x86_64."""
+    # 1. Check system PATH (native distro packages always win)
     system_path = shutil.which(name)
     if system_path:
         return system_path
 
-    # 3. Check common user / system directories
+    # 2. Check common user / system directories
     user_local_bin = str(Path.home() / ".local" / "bin" / name)
     for fallback in [f"/usr/bin/{name}", f"/usr/local/bin/{name}", user_local_bin]:
         if os.path.isfile(fallback) and os.access(fallback, os.X_OK):
             return fallback
+
+    # 3. Check bundled bin dir only on x86_64 (bin/ contains x86-64 ELFs)
+    if platform.machine().lower() in ("x86_64", "amd64"):
+        bundled_path = BUNDLED_BIN_DIR / name
+        if bundled_path.is_file() and os.access(bundled_path, os.X_OK):
+            return str(bundled_path)
 
     return None
 
@@ -43,6 +45,15 @@ def find_executable(name: str) -> str | None:
 WAYLAND_DISPLAY = os.environ.get("WAYLAND_DISPLAY", "treeland.socket")
 XDG_RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
 DISPLAY = os.environ.get("DISPLAY", ":1")
+
+
+def wayland_env() -> dict[str, str]:
+    """Return a copy of os.environ with Wayland/X11 display variables populated."""
+    env = dict(os.environ)
+    env["WAYLAND_DISPLAY"] = WAYLAND_DISPLAY
+    env["XDG_RUNTIME_DIR"] = XDG_RUNTIME_DIR
+    env["DISPLAY"] = DISPLAY
+    return env
 
 # Binaries
 GRIM_BIN = find_executable("grim")

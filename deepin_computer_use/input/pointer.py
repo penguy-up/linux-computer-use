@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import atexit
 import os
 import subprocess
 import time
 from typing import Optional, Tuple
 
-from ..config import XDOTOOL_BIN
+from ..config import XDOTOOL_BIN, wayland_env
 from .uinput_device import UInputPointer
 
 # Global singleton instance for pointer device
@@ -18,10 +19,10 @@ _held_buttons: set[str] = set()
 
 
 class CursorGuard:
-    """Context manager to preserve and restore user cursor position around automated actions.
-    
-    When enabled, records the current physical cursor location before an action (click,
-    drag, etc.) and restores it immediately upon exit, preventing disruption to the user.
+    """Context manager to preserve and restore cursor position around automated actions.
+
+    On Wayland, tracked coordinates reflect the server's last moved position; when enabled,
+    records that position before an action (click, drag, etc.) and restores it upon exit.
     """
 
     def __init__(self, enabled: bool = True):
@@ -64,10 +65,45 @@ def release_all_buttons() -> list[str]:
     return released
 
 
-def get_uinput_pointer(width: int = 2560, height: int = 1600) -> Optional[UInputPointer]:
-    """Get or lazily initialize the UInput pointer device."""
+def _cleanup_uinput() -> None:
+    """Close the global UInput pointer device on process exit."""
+    global _uinput_pointer
+    if _uinput_pointer is not None:
+        try:
+            _uinput_pointer.close()
+        except Exception:
+            pass
+        _uinput_pointer = None
+
+
+atexit.register(_cleanup_uinput)
+
+
+def _find_ydotool_socket() -> Optional[str]:
+    """Locate an active ydotool socket for the current user."""
+    candidates = [
+        os.environ.get("YDOTOOL_SOCKET"),
+        "/tmp/.ydotool_socket",
+        f"/run/user/{os.getuid()}/.ydotool_socket",
+    ]
+    for path in candidates:
+        if path and os.path.exists(path):
+            return path
+    return None
+
+
+def get_uinput_pointer(width: Optional[int] = None, height: Optional[int] = None) -> Optional[UInputPointer]:
+    """Get or lazily initialize the UInput pointer device using actual screen dimensions."""
     global _uinput_pointer
     if _uinput_pointer is None:
+        if width is None or height is None:
+            try:
+                from ..screenshot import get_screen_size
+                w, h = get_screen_size()
+            except Exception:
+                w, h = 1920, 1080
+            width = width or w
+            height = height or h
         try:
             _uinput_pointer = UInputPointer(width=width, height=height)
         except Exception:
@@ -75,27 +111,36 @@ def get_uinput_pointer(width: int = 2560, height: int = 1600) -> Optional[UInput
     return _uinput_pointer
 
 
-def mouse_move(x: int, y: int, screen_width: int = 2560, screen_height: int = 1600) -> bool:
+def mouse_move(
+    x: int,
+    y: int,
+    screen_width: Optional[int] = None,
+    screen_height: Optional[int] = None,
+) -> bool:
     """Move cursor to (x, y) coordinates."""
     global _last_cursor_x, _last_cursor_y
-    _last_cursor_x = x
-    _last_cursor_y = y
 
     # 1. Try uinput absolute pointer
     ptr = get_uinput_pointer(width=screen_width, height=screen_height)
     if ptr:
         try:
             ptr.move_to(x, y)
+            _last_cursor_x = x
+            _last_cursor_y = y
             return True
         except Exception:
             pass
 
     # 2. Try ydotool if socket available
-    ydotool_sock = os.environ.get("YDOTOOL_SOCKET", "/tmp/.ydotool_socket")
-    if os.path.exists(ydotool_sock) or os.path.exists("/run/user/1000/.ydotool_socket"):
+    ydotool_sock = _find_ydotool_socket()
+    if ydotool_sock:
         try:
-            res = subprocess.run(["ydotool", "mousemove", "--absolute", str(x), str(y)], capture_output=True, timeout=2)
+            env = dict(os.environ)
+            env["YDOTOOL_SOCKET"] = ydotool_sock
+            res = subprocess.run(["ydotool", "mousemove", "--absolute", str(x), str(y)], env=env, capture_output=True, timeout=2)
             if res.returncode == 0:
+                _last_cursor_x = x
+                _last_cursor_y = y
                 return True
         except Exception:
             pass
@@ -103,8 +148,10 @@ def mouse_move(x: int, y: int, screen_width: int = 2560, screen_height: int = 16
     # 3. Fallback to xdotool
     if XDOTOOL_BIN:
         try:
-            res = subprocess.run([XDOTOOL_BIN, "mousemove", str(x), str(y)], capture_output=True, timeout=2)
+            res = subprocess.run([XDOTOOL_BIN, "mousemove", str(x), str(y)], env=wayland_env(), capture_output=True, timeout=2)
             if res.returncode == 0:
+                _last_cursor_x = x
+                _last_cursor_y = y
                 return True
         except Exception:
             pass
@@ -128,7 +175,7 @@ def mouse_down(button: str = "left") -> bool:
     if XDOTOOL_BIN:
         btn_num = "1" if button == "left" else "3" if button == "right" else "2"
         try:
-            res = subprocess.run([XDOTOOL_BIN, "mousedown", btn_num], capture_output=True, timeout=2)
+            res = subprocess.run([XDOTOOL_BIN, "mousedown", btn_num], env=wayland_env(), capture_output=True, timeout=2)
             if res.returncode == 0:
                 _held_buttons.add(button)
                 return True
@@ -153,7 +200,7 @@ def mouse_up(button: str = "left") -> bool:
     if XDOTOOL_BIN:
         btn_num = "1" if button == "left" else "3" if button == "right" else "2"
         try:
-            res = subprocess.run([XDOTOOL_BIN, "mouseup", btn_num], capture_output=True, timeout=2)
+            res = subprocess.run([XDOTOOL_BIN, "mouseup", btn_num], env=wayland_env(), capture_output=True, timeout=2)
             if res.returncode == 0:
                 _held_buttons.discard(button)
                 return True
@@ -193,11 +240,13 @@ def mouse_click(
                 pass
 
         # Try ydotool click
-        ydotool_sock = os.environ.get("YDOTOOL_SOCKET", "/tmp/.ydotool_socket")
-        if os.path.exists(ydotool_sock):
+        ydotool_sock = _find_ydotool_socket()
+        if ydotool_sock:
             btn_hex = "0x110" if button == "left" else "0x111" if button == "right" else "0x112"
             try:
-                res = subprocess.run(["ydotool", "click", "--repeat", str(count), btn_hex], capture_output=True, timeout=2)
+                env = dict(os.environ)
+                env["YDOTOOL_SOCKET"] = ydotool_sock
+                res = subprocess.run(["ydotool", "click", "--repeat", str(count), btn_hex], env=env, capture_output=True, timeout=2)
                 if res.returncode == 0:
                     return True
             except Exception:
@@ -207,7 +256,7 @@ def mouse_click(
         if XDOTOOL_BIN:
             btn_num = "1" if button == "left" else "3" if button == "right" else "2"
             try:
-                res = subprocess.run([XDOTOOL_BIN, "click", "--repeat", str(count), btn_num], capture_output=True, timeout=2)
+                res = subprocess.run([XDOTOOL_BIN, "click", "--repeat", str(count), btn_num], env=wayland_env(), capture_output=True, timeout=2)
                 if res.returncode == 0:
                     return True
             except Exception:
@@ -242,16 +291,18 @@ def mouse_drag(
         mouse_move(start_x, start_y)
         time.sleep(0.05)
         mouse_down(button)
-        time.sleep(0.05)
+        try:
+            time.sleep(0.05)
 
-        for i in range(1, steps + 1):
-            cur_x = int(start_x + (end_x - start_x) * (i / float(steps)))
-            cur_y = int(start_y + (end_y - start_y) * (i / float(steps)))
-            mouse_move(cur_x, cur_y)
-            time.sleep(delay_ms / 1000.0)
+            for i in range(1, steps + 1):
+                cur_x = int(start_x + (end_x - start_x) * (i / float(steps)))
+                cur_y = int(start_y + (end_y - start_y) * (i / float(steps)))
+                mouse_move(cur_x, cur_y)
+                time.sleep(delay_ms / 1000.0)
 
-        time.sleep(0.05)
-        mouse_up(button)
+            time.sleep(0.05)
+        finally:
+            mouse_up(button)
         return True
 
 
@@ -273,7 +324,7 @@ def mouse_scroll(direction: str = "down", amount: int = 2) -> bool:
     if XDOTOOL_BIN:
         btn = "4" if d == "up" else "5" if d == "down" else "6" if d == "left" else "7"
         try:
-            res = subprocess.run([XDOTOOL_BIN, "click", "--repeat", str(abs(amount)), btn], capture_output=True, timeout=2)
+            res = subprocess.run([XDOTOOL_BIN, "click", "--repeat", str(abs(amount)), btn], env=wayland_env(), capture_output=True, timeout=2)
             if res.returncode == 0:
                 return True
         except Exception:
@@ -283,13 +334,16 @@ def mouse_scroll(direction: str = "down", amount: int = 2) -> bool:
 
 
 def get_cursor_position() -> Tuple[int, int]:
-    """Return the current cursor coordinate (x, y)."""
+    """Return the current cursor coordinate (x, y).
+
+    On Wayland, returns the server's tracked last-moved position.
+    """
     # In Wayland environments driven via uinput, _last_cursor_x/_last_cursor_y is the
     # authoritative tracked absolute position, as xdotool on XWayland only reports
     # locations when the cursor intersects an XWayland window.
     if not os.environ.get("WAYLAND_DISPLAY") and XDOTOOL_BIN:
         try:
-            res = subprocess.run([XDOTOOL_BIN, "getmouselocation"], capture_output=True, text=True, timeout=1)
+            res = subprocess.run([XDOTOOL_BIN, "getmouselocation"], env=wayland_env(), capture_output=True, text=True, timeout=1)
             if res.returncode == 0:
                 # format: x:200 y:300 screen:0 window:123
                 parts = res.stdout.strip().split()

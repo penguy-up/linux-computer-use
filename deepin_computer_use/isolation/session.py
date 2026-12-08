@@ -45,14 +45,15 @@ def launch_isolated_app(
     isolated_display: Optional[str] = None,
     extra_env: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
-    """Launch an application in an isolated environment.
-    
+    """Launch an application in a detached session (optionally targeting a custom WAYLAND_DISPLAY).
+
     Args:
         command: Command string to execute (e.g. 'google-chrome --new-window').
         app_id: Optional application identifier tag.
-        isolated_display: Optional custom WAYLAND_DISPLAY socket. If omitted, uses current display.
+        isolated_display: Optional existing custom WAYLAND_DISPLAY socket. If omitted,
+            launches in a detached session (`start_new_session=True`) on the current display.
         extra_env: Additional environment variables to pass to the isolated process.
-        
+
     Returns:
         Dictionary containing process PID, command, and status.
     """
@@ -63,8 +64,13 @@ def launch_isolated_app(
         env.update(extra_env)
 
     # Ensure application doesn't inherit background session conflicts
-    args = shlex.split(command)
     try:
+        args = shlex.split(command)
+        if not args:
+            return {
+                "success": False,
+                "error": "Empty command",
+            }
         proc = subprocess.Popen(
             args,
             env=env,
@@ -100,20 +106,11 @@ def launch_isolated_app(
 
 
 def stop_isolated_app(pid: int, timeout: float = 3.0) -> bool:
-    """Terminate an isolated application by PID."""
+    """Terminate an isolated application by PID (only PIDs launched by this module)."""
     info = _ISOLATED_APPS.get(pid)
     if not info:
-        # Check if process is still running anyway
-        try:
-            os.kill(pid, 0)
-        except OSError:
-            return True  # Already dead
-
-        try:
-            os.kill(pid, 15)  # SIGTERM
-            return True
-        except Exception:
-            return False
+        logger.warning(f"Refusing to terminate untracked PID {pid}")
+        return False
 
     proc: subprocess.Popen = info.get("process")
     if proc:

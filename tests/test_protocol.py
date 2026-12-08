@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import pytest
-from deepin_computer_use.server import MCPServer
+import base64
+import io
+import json
+from unittest.mock import MagicMock
+
+from deepin_computer_use import __version__
+from deepin_computer_use.server import MCPServer, SERVER_VERSION, run_stdio_server
 
 
 def test_initialize_handshake():
@@ -24,7 +29,14 @@ def test_initialize_handshake():
     assert resp["id"] == 1
     assert "result" in resp
     assert resp["result"]["serverInfo"]["name"] == "deepin-computer-use"
+    assert resp["result"]["serverInfo"]["version"] == __version__ == SERVER_VERSION
     assert "tools" in resp["result"]["capabilities"]
+
+
+def test_notifications_return_none():
+    server = MCPServer()
+    resp = asyncio.run(server.handle_request({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+    assert resp is None
 
 
 def test_tools_list():
@@ -49,7 +61,69 @@ def test_tools_list():
     assert "doctor" in tool_names
 
 
-def test_doctor_call():
+def test_screenshot_call(monkeypatch):
+    fake_b64 = base64.b64encode(b"fake-png-bytes").decode("ascii")
+    fake_result = {
+        "mime_type": "image/png",
+        "data_url": f"data:image/png;base64,{fake_b64}",
+        "base64_data": fake_b64,
+        "width": 800,
+        "height": 600,
+        "coordinate_width": 1920,
+        "coordinate_height": 1080,
+        "scale": 0.4167,
+        "resized": True,
+        "bytes": 14,
+        "original_bytes": 100,
+        "format": "png",
+        "quality": None,
+        "timestamp": 1234.5,
+    }
+    captured_kwargs = {}
+
+    def fake_capture(**kwargs):
+        captured_kwargs.update(kwargs)
+        return fake_result
+
+    monkeypatch.setattr("deepin_computer_use.server.capture_screenshot", fake_capture)
+
+    server = MCPServer()
+    req = {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "tools/call",
+        "params": {
+            "name": "screenshot",
+            "arguments": {"max_width": 800, "max_height": 600, "format": "png"},
+        },
+    }
+    resp = asyncio.run(server.handle_request(req))
+    assert resp is not None
+    assert not resp["result"]["isError"]
+    assert captured_kwargs["output_format"] == "png"
+
+    content = resp["result"]["content"]
+    assert content[0]["type"] == "image"
+    assert content[0]["data"] == fake_b64
+    assert content[0]["mimeType"] == "image/png"
+
+    meta = json.loads(content[1]["text"])
+    assert meta["width"] == 800
+    assert "base64_data" not in meta
+    assert "data_url" not in meta
+
+
+def test_doctor_call(monkeypatch):
+    monkeypatch.setattr(
+        "deepin_computer_use.server.doctor_report",
+        lambda: {
+            "status": "HEALTHY",
+            "checks": [{"component": "Test", "status": "PASS", "detail": "ok"}],
+            "wayland_display": "treeland.socket",
+            "display": ":1",
+            "runtime_dir": "/run/user/1000",
+        },
+    )
     server = MCPServer()
     req = {
         "jsonrpc": "2.0",
@@ -67,7 +141,8 @@ def test_doctor_call():
     assert "Deepin Computer Use Diagnostics" in content
 
 
-def test_release_all_buttons_call():
+def test_release_all_buttons_call(monkeypatch):
+    monkeypatch.setattr("deepin_computer_use.server.release_all_buttons", lambda: [])
     server = MCPServer()
     req = {
         "jsonrpc": "2.0",
@@ -81,4 +156,58 @@ def test_release_all_buttons_call():
     resp = asyncio.run(server.handle_request(req))
     assert resp is not None
     assert not resp["result"]["isError"]
-    assert "Released buttons" in resp["result"]["content"][0]["text"] or "released" in resp["result"]["content"][0]["text"].lower()
+    assert "released" in resp["result"]["content"][0]["text"].lower()
+
+
+def test_stdio_server_error_codes(monkeypatch):
+    lines = [
+        b"{bad json\n",
+        b"[1, 2, 3]\n",
+        b'{"jsonrpc": "2.0", "id": 99, "method": "boom"}\n',
+        b"",
+    ]
+
+    class FakeReader:
+        def __init__(self, limit=None):
+            self.limit = limit
+            self.idx = 0
+
+        async def readline(self):
+            item = lines[self.idx]
+            self.idx += 1
+            return item
+
+    created_readers = []
+
+    def fake_stream_reader(limit=65536):
+        r = FakeReader(limit=limit)
+        created_readers.append(r)
+        return r
+
+    async def fake_connect_read_pipe(factory, pipe):
+        return None, None
+
+    async def boom_handle(self, req):
+        raise RuntimeError("unexpected failure")
+
+    out_buf = io.StringIO()
+    monkeypatch.setattr(asyncio, "StreamReader", fake_stream_reader)
+    monkeypatch.setattr(asyncio, "StreamReaderProtocol", lambda r: object())
+    monkeypatch.setattr(MCPServer, "handle_request", boom_handle)
+    monkeypatch.setattr("deepin_computer_use.server.sys.stdout", out_buf)
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        monkeypatch.setattr(loop, "connect_read_pipe", fake_connect_read_pipe)
+        await run_stdio_server()
+
+    asyncio.run(run())
+    assert created_readers[0].limit >= 16 * 1024 * 1024
+
+    responses = [json.loads(line) for line in out_buf.getvalue().splitlines()]
+    assert responses[0]["error"]["code"] == -32700
+    assert responses[0]["id"] is None
+    assert responses[1]["error"]["code"] == -32600
+    assert responses[1]["id"] is None
+    assert responses[2]["error"]["code"] == -32603
+    assert responses[2]["id"] == 99

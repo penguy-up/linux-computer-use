@@ -7,7 +7,8 @@ PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 
 # If user is in group 'input' but current session has not loaded it, switch group seamlessly
 if [ "$(id -u)" -ne 0 ] && ! groups | grep -qw "input" && getent group input | grep -qw "$USER"; then
-    exec sg input -c "bash \"$0\" $*"
+    printf -v _cmd '%q ' bash "$0" "$@"
+    exec sg input -c "$_cmd"
 fi
 
 # Ensure WAYLAND_DISPLAY is set
