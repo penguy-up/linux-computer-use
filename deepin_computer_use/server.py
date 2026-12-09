@@ -12,7 +12,6 @@ from typing import Any, Callable, Coroutine, Dict, List, Optional
 from . import __version__
 from .atspi import (
     get_accessibility_tree,
-    get_active_window,
     list_accessible_apps,
     perform_accessibility_action,
     set_element_value,
@@ -36,9 +35,11 @@ from .isolation import (
     stop_isolated_app,
 )
 from .screenshot import capture_screenshot, get_screen_size
+from .wayland.outputs import get_desktop_geometry
 from .windowing import (
     close_window,
     focus_window,
+    get_active_window,
     list_windows,
     maximize_window,
     minimize_window,
@@ -94,6 +95,14 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                     "type": "boolean",
                     "description": "Whether to draw mouse cursor in screenshot (default: false).",
                 },
+                "window": {
+                    "type": "string",
+                    "description": "Optional window app_id, title substring, or identifier to capture in the background (even if occluded) via ext-image-copy-capture-v1.",
+                },
+                "output": {
+                    "type": "string",
+                    "description": "Optional display output name (e.g. 'eDP-1', 'DP-1') to capture.",
+                },
             },
         },
     },
@@ -115,13 +124,13 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "focus_window",
-        "description": "Activate and bring a window to the front using app_id or window title substring.",
+        "description": "Activate and bring a window to the front using stable identifier, app_id, or window title substring.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "target": {
                     "type": "string",
-                    "description": "The app_id (e.g. 'google-chrome') or title substring (e.g. 'Chrome').",
+                    "description": "The window identifier, app_id (e.g. 'google-chrome'), or title substring (e.g. 'Chrome').",
                 },
             },
             "required": ["target"],
@@ -129,13 +138,13 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "close_window",
-        "description": "Close a window by app_id or title substring.",
+        "description": "Close a window by stable identifier, app_id, or title substring.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "target": {
                     "type": "string",
-                    "description": "The app_id or title of the window to close.",
+                    "description": "The window identifier, app_id, or title of the window to close.",
                 },
             },
             "required": ["target"],
@@ -143,22 +152,22 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "maximize_window",
-        "description": "Maximize a window by app_id.",
+        "description": "Maximize a window by stable identifier, app_id, or title substring.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "target": {"type": "string", "description": "The app_id of the window."},
+                "target": {"type": "string", "description": "The window identifier, app_id, or title."},
             },
             "required": ["target"],
         },
     },
     {
         "name": "minimize_window",
-        "description": "Minimize a window by app_id.",
+        "description": "Minimize a window by stable identifier, app_id, or title substring.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "target": {"type": "string", "description": "The app_id of the window."},
+                "target": {"type": "string", "description": "The window identifier, app_id, or title."},
             },
             "required": ["target"],
         },
@@ -358,7 +367,15 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "get_screen_size",
-        "description": "Get logical / physical desktop dimensions.",
+        "description": "Get logical and physical desktop dimensions and primary display scale.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+        },
+    },
+    {
+        "name": "list_displays",
+        "description": "List all active displays with logical/physical resolutions, positions, and HiDPI fractional scales.",
         "inputSchema": {
             "type": "object",
             "properties": {},
@@ -568,6 +585,8 @@ class MCPServer:
             quality = int(args.get("quality", 80))
             crop_rect = args.get("crop_rect")
             include_cursor = bool(args.get("include_cursor", False))
+            window = args.get("window")
+            output = args.get("output")
 
             res = await asyncio.to_thread(
                 capture_screenshot,
@@ -578,6 +597,8 @@ class MCPServer:
                 quality=quality,
                 crop_rect=crop_rect,
                 include_cursor=include_cursor,
+                window=window,
+                output=output,
             )
             data_b64 = res["base64_data"]
             mime_type = res["mime_type"]
@@ -797,8 +818,27 @@ class MCPServer:
 
         elif name == "get_screen_size":
             w, h = await asyncio.to_thread(get_screen_size)
+            payload: Dict[str, Any] = {"width": w, "height": h}
+            try:
+                geom = await asyncio.to_thread(get_desktop_geometry)
+                if geom.get("displays"):
+                    payload.update({
+                        "physical_width": geom["physical_width"],
+                        "physical_height": geom["physical_height"],
+                        "primary_scale": geom["primary_scale"],
+                        "displays_count": len(geom["displays"]),
+                    })
+            except Exception:
+                pass
             return {
-                "content": [{"type": "text", "text": json.dumps({"width": w, "height": h})}],
+                "content": [{"type": "text", "text": json.dumps(payload)}],
+                "isError": False,
+            }
+
+        elif name == "list_displays":
+            geom = await asyncio.to_thread(get_desktop_geometry)
+            return {
+                "content": [{"type": "text", "text": json.dumps(geom, ensure_ascii=False, indent=2)}],
                 "isError": False,
             }
 

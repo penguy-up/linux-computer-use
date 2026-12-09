@@ -93,19 +93,32 @@ def _find_ydotool_socket() -> Optional[str]:
 
 
 def get_uinput_pointer(width: Optional[int] = None, height: Optional[int] = None) -> Optional[UInputPointer]:
-    """Get or lazily initialize the UInput pointer device using actual screen dimensions."""
+    """Get or lazily initialize the UInput pointer device using logical multi-monitor geometry."""
     global _uinput_pointer
     if _uinput_pointer is None:
+        origin_x = 0
+        origin_y = 0
         if width is None or height is None:
             try:
-                from ..screenshot import get_screen_size
-                w, h = get_screen_size()
+                from ..wayland.outputs import get_desktop_geometry
+                geom = get_desktop_geometry()
+                w = geom["logical_width"]
+                h = geom["logical_height"]
+                origin_x = geom["origin_x"]
+                origin_y = geom["origin_y"]
             except Exception:
-                w, h = 1920, 1080
+                try:
+                    from ..screenshot import get_screen_size
+                    w, h = get_screen_size()
+                except Exception:
+                    w, h = 1920, 1080
             width = width or w
             height = height or h
         try:
-            _uinput_pointer = UInputPointer(width=width, height=height)
+            if origin_x or origin_y:
+                _uinput_pointer = UInputPointer(width=width, height=height, origin_x=origin_x, origin_y=origin_y)
+            else:
+                _uinput_pointer = UInputPointer(width=width, height=height)
         except Exception:
             _uinput_pointer = None
     return _uinput_pointer

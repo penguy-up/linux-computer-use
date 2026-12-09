@@ -28,6 +28,7 @@ def _make_png_bytes(width: int = 1920, height: int = 1080) -> bytes:
 
 def test_get_screen_size_via_wlrctl_and_caching(monkeypatch):
     calls = []
+    monkeypatch.setattr(screenshot, "get_displays", lambda: [])
 
     def fake_run(cmd, **kwargs):
         calls.append(cmd)
@@ -50,7 +51,7 @@ def test_get_screen_size_via_wlrctl_and_caching(monkeypatch):
     assert len(calls) == 2
 
 
-def test_get_screen_size_grim_failure_cleans_temp_file(monkeypatch):
+def test_get_screen_size_fallback_uses_zero_temp_files(monkeypatch):
     created_paths = []
     real_ntf = screenshot.tempfile.NamedTemporaryFile
 
@@ -64,16 +65,16 @@ def test_get_screen_size_grim_failure_cleans_temp_file(monkeypatch):
             return SimpleNamespace(returncode=1, stdout="", stderr="")
         raise subprocess.CalledProcessError(1, cmd)
 
+    monkeypatch.setattr(screenshot, "get_displays", lambda: [])
     monkeypatch.setattr(screenshot.tempfile, "NamedTemporaryFile", tracking_ntf)
     monkeypatch.setattr(screenshot.subprocess, "run", fake_run)
 
     w, h = screenshot.get_screen_size()
     assert (w, h) == (1920, 1080)
-    assert len(created_paths) == 1
-    assert not os.path.exists(created_paths[0])
+    assert len(created_paths) == 0
 
 
-def test_capture_screenshot_raw_cleans_temp_file_on_grim_success(monkeypatch):
+def test_capture_screenshot_raw_uses_grim_stdout_pipe_with_zero_temp_files(monkeypatch):
     created_paths = []
     real_ntf = screenshot.tempfile.NamedTemporaryFile
     png_bytes = _make_png_bytes(1280, 720)
@@ -84,10 +85,8 @@ def test_capture_screenshot_raw_cleans_temp_file_on_grim_success(monkeypatch):
         return tf
 
     def fake_run(cmd, **kwargs):
-        out_path = cmd[-1]
-        with open(out_path, "wb") as f:
-            f.write(png_bytes)
-        return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+        assert cmd[-1] == "-"
+        return SimpleNamespace(returncode=0, stdout=png_bytes, stderr=b"")
 
     monkeypatch.setattr(screenshot.tempfile, "NamedTemporaryFile", tracking_ntf)
     monkeypatch.setattr(screenshot.subprocess, "run", fake_run)
@@ -96,12 +95,40 @@ def test_capture_screenshot_raw_cleans_temp_file_on_grim_success(monkeypatch):
     assert mime == "image/png"
     assert (w, h) == (1280, 720)
     assert data == png_bytes
+    assert len(created_paths) == 0
+
+
+def test_capture_screenshot_raw_dsr_fallback_cleans_temp_file(monkeypatch):
+    created_paths = []
+    real_ntf = screenshot.tempfile.NamedTemporaryFile
+    png_bytes = _make_png_bytes(800, 600)
+
+    def tracking_ntf(*args, **kwargs):
+        tf = real_ntf(*args, **kwargs)
+        created_paths.append(tf.name)
+        return tf
+
+    def fake_run(cmd, **kwargs):
+        if "deepin-screen-recorder" in cmd[0]:
+            out_path = cmd[cmd.index("-s") + 1]
+            with open(out_path, "wb") as f:
+                f.write(png_bytes)
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+        return SimpleNamespace(returncode=1, stdout=b"", stderr=b"grim failed")
+
+    monkeypatch.setattr(screenshot.tempfile, "NamedTemporaryFile", tracking_ntf)
+    monkeypatch.setattr(screenshot.subprocess, "run", fake_run)
+
+    data, mime, w, h = screenshot.capture_screenshot_raw()
+    assert (w, h) == (800, 600)
+    assert data == png_bytes
     assert len(created_paths) == 1
     assert not os.path.exists(created_paths[0])
 
 
 def test_capture_screenshot_dimensions_and_rescaling(monkeypatch):
     png_bytes = _make_png_bytes(1920, 1080)
+    monkeypatch.setattr(screenshot, "get_displays", lambda: [])
     monkeypatch.setattr(
         screenshot,
         "capture_screenshot_raw",
@@ -124,6 +151,7 @@ def test_capture_screenshot_dimensions_and_rescaling(monkeypatch):
 
 def test_capture_screenshot_jpeg_compression(monkeypatch):
     png_bytes = _make_png_bytes(1280, 720)
+    monkeypatch.setattr(screenshot, "get_displays", lambda: [])
     monkeypatch.setattr(
         screenshot,
         "capture_screenshot_raw",
@@ -134,6 +162,40 @@ def test_capture_screenshot_jpeg_compression(monkeypatch):
     assert res["format"] == "jpeg"
     assert res["mime_type"] == "image/jpeg"
     assert res["quality"] <= 60
+
+
+def test_capture_screenshot_window_and_output(monkeypatch):
+    fake_img = Image.new("RGB", (640, 480), color=(20, 40, 60))
+    monkeypatch.setattr(
+        screenshot,
+        "capture_window_image",
+        lambda win, include_cursor=False: (
+            fake_img.copy(),
+            {
+                "capture_backend": "ext_image_copy_capture_v1",
+                "window_app_id": "wechat",
+                "window_title": "WeChat",
+                "window_identifier": "abc123",
+            },
+        ),
+    )
+    res = screenshot.capture_screenshot(window="wechat")
+    assert res["capture_backend"] == "ext_image_copy_capture_v1"
+    assert res["window_app_id"] == "wechat"
+    assert res["width"] == 640
+    assert res["height"] == 480
+
+    monkeypatch.setattr(
+        screenshot,
+        "capture_output_image",
+        lambda output_name=None, include_cursor=False, **kwargs: (
+            fake_img.copy(),
+            {"capture_backend": "ext_image_copy_capture_v1", "output_name": output_name or "eDP-1"},
+        ),
+    )
+    res_out = screenshot.capture_screenshot(output="eDP-1")
+    assert res_out["output_name"] == "eDP-1"
+    assert res_out["capture_backend"] == "ext_image_copy_capture_v1"
 
 
 def test_capture_screenshot_cropping(monkeypatch):

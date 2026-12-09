@@ -67,6 +67,7 @@ def test_mouse_click_restore_cursor(monkeypatch):
 
 def test_focus_guard_prefers_window_title(monkeypatch):
     focused = []
+    monkeypatch.setattr(treeland, "get_active_toplevel", lambda: None)
     monkeypatch.setattr("deepin_computer_use.atspi.tree.get_active_window", lambda: ("chrome", "My Specific Tab"))
     monkeypatch.setattr(treeland, "focus_window", lambda target: focused.append(target) or True)
 
@@ -78,6 +79,7 @@ def test_focus_guard_prefers_window_title(monkeypatch):
 
 def test_focus_guard_falls_back_to_app(monkeypatch):
     focused = []
+    monkeypatch.setattr(treeland, "get_active_toplevel", lambda: None)
     monkeypatch.setattr("deepin_computer_use.atspi.tree.get_active_window", lambda: ("chrome", "Missing Tab"))
     monkeypatch.setattr(
         treeland,

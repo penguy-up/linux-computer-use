@@ -15,6 +15,8 @@ from deepin_computer_use.windowing import treeland
 
 
 def test_list_windows(monkeypatch):
+    monkeypatch.setattr(treeland, "list_toplevels", lambda: [])
+
     def fake_run(cmd, **kwargs):
         return SimpleNamespace(
             returncode=0,
@@ -31,6 +33,8 @@ def test_list_windows(monkeypatch):
 
 
 def test_window_actions_resolve_title_substring(monkeypatch):
+    monkeypatch.setattr(treeland, "list_toplevels", lambda: [])
+    monkeypatch.setattr(treeland, "perform_toplevel_action", lambda action, target: False)
     commands = []
 
     def fake_run(cmd, **kwargs):

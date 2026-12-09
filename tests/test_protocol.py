@@ -53,6 +53,7 @@ def test_tools_list():
     tool_names = [t["name"] for t in tools]
     assert "screenshot" in tool_names
     assert "list_windows" in tool_names
+    assert "list_displays" in tool_names
     assert "focus_window" in tool_names
     assert "press_key" in tool_names
     assert "type_text" in tool_names
@@ -94,13 +95,15 @@ def test_screenshot_call(monkeypatch):
         "method": "tools/call",
         "params": {
             "name": "screenshot",
-            "arguments": {"max_width": 800, "max_height": 600, "format": "png"},
+            "arguments": {"max_width": 800, "max_height": 600, "format": "png", "window": "wechat", "output": "eDP-1"},
         },
     }
     resp = asyncio.run(server.handle_request(req))
     assert resp is not None
     assert not resp["result"]["isError"]
     assert captured_kwargs["output_format"] == "png"
+    assert captured_kwargs["window"] == "wechat"
+    assert captured_kwargs["output"] == "eDP-1"
 
     content = resp["result"]["content"]
     assert content[0]["type"] == "image"
@@ -111,6 +114,35 @@ def test_screenshot_call(monkeypatch):
     assert meta["width"] == 800
     assert "base64_data" not in meta
     assert "data_url" not in meta
+
+
+def test_list_displays_call(monkeypatch):
+    monkeypatch.setattr(
+        "deepin_computer_use.server.get_desktop_geometry",
+        lambda: {
+            "origin_x": 0,
+            "origin_y": 0,
+            "logical_width": 1706,
+            "logical_height": 1066,
+            "physical_width": 2560,
+            "physical_height": 1600,
+            "primary_scale": 1.5,
+            "displays": [{"name": "eDP-1"}],
+        },
+    )
+    server = MCPServer()
+    req = {
+        "jsonrpc": "2.0",
+        "id": 6,
+        "method": "tools/call",
+        "params": {"name": "list_displays", "arguments": {}},
+    }
+    resp = asyncio.run(server.handle_request(req))
+    assert resp is not None
+    assert not resp["result"]["isError"]
+    data = json.loads(resp["result"]["content"][0]["text"])
+    assert data["primary_scale"] == 1.5
+    assert data["displays"][0]["name"] == "eDP-1"
 
 
 def test_doctor_call(monkeypatch):

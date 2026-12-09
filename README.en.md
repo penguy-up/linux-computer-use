@@ -3,7 +3,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Deepin](https://img.shields.io/badge/Deepin%20OS-V25.3.0%20Wayland-0078d7.svg)](https://www.deepin.org/)
 [![Compositor](https://img.shields.io/badge/Compositor-Treeland%20(wlroots)-success.svg)](https://github.com/linuxdeepin/treeland)
-[![Version](https://img.shields.io/badge/version-v1.1.0-green.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-v1.2.0-green.svg)](pyproject.toml)
 
 [简体中文](README.md) | English
 
@@ -15,8 +15,8 @@ Inspired by [ilysenko/codex-desktop-linux](https://github.com/ilysenko/codex-des
 
 ## Features
 
-- **⚡ Native Wayland Screencopy**: Uses `zwlr_screencopy_manager_v1` via `grim` for ultra-fast, zero-prompt screen frame capture. Supports downscaling, cropping, bounding boxes, JPEG/PNG format selection, and payload size bounds.
-- **🪟 Treeland Window Management**: Direct integration with Wayland's `zwlr_foreign_toplevel_manager_v1` via `wlrctl` to list, focus, close, maximize, and minimize active Wayland and XWayland windows.
+- **⚡ Native Wayland Screencopy & Background Window Capture**: Uses `ext_image_copy_capture_manager_v1` for zero-disk, occluded-safe background per-window capture and `grim -` stdout pipes for full-screen/region capture. Supports downscaling, cropping, JPEG/PNG format selection, and payload size bounds.
+- **🪟 Treeland v3 Window & Multi-Monitor HiDPI Management**: Native integration with `treeland_foreign_toplevel_manager_v3` and `zxdg_output_manager_v1` (with `wlrctl` fallback) to list windows (`pid`, `identifier`, `states`), query compositor-authoritative active focus, control windows by stable ID, and normalize multi-monitor / fractional-scale coordinates.
 - **🛡️ Non-Disruptive Mode (Zero-Hijack)**:
   - **AT-SPI Direct Semantic Input & Actions**: Directly inject text via `set_accessibility_text` or trigger semantic button clicks via `perform_accessibility_action` over D-Bus **without moving the physical mouse cursor or stealing active keyboard focus**.
   - **Cursor Guard**: Mouse clicks and drags accept `restore_cursor: true`, instantly snapping the physical mouse cursor back to where the user had it within milliseconds.
@@ -60,8 +60,8 @@ Screenshot   Windowing       Input Engine       AT-SPI Tree
 
 | Tool Name | Description |
 | :--- | :--- |
-| `screenshot` | Capture screen with configurable scale, format (png/jpeg), quality, crop rect, and cursor overlay. |
-| `list_windows` | Enumerate all running Wayland and XWayland toplevel windows on Treeland. |
+| `screenshot` | Capture screen, specific display (`output`), or background window (`window`) with configurable scale, format (png/jpeg), quality, crop rect, and cursor overlay. |
+| `list_windows` | Enumerate all running Wayland and XWayland toplevel windows on Treeland (with `app_id`, title, `pid`, `identifier`, and live states). |
 | `get_active_window` | Get current active application and window title. |
 | `focus_window` | Bring a window to front and activate focus by `app_id` or title. |
 | `close_window` | Request closing a window by `app_id` or title. |
@@ -80,7 +80,8 @@ Screenshot   Windowing       Input Engine       AT-SPI Tree
 | `list_isolated_apps` | List running isolated applications. |
 | `stop_isolated_app` | Terminate an isolated application by PID. |
 | `get_cursor_position`| Retrieve current cursor coordinate. |
-| `get_screen_size` | Query desktop dimensions and resolution. |
+| `get_screen_size` | Get logical and physical desktop dimensions and primary display scale. |
+| `list_displays` | List all active displays with logical/physical resolutions, positions, and HiDPI fractional scales. |
 | `list_accessible_apps`| List all applications active on Linux AT-SPI accessibility bus. |
 | `get_accessibility_tree`| Extract full or application-specific UI widget hierarchy and bounds. |
 | `doctor` | Output full diagnostics report on Treeland and system integration. |

@@ -7,6 +7,11 @@ import subprocess
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..config import WLRCTL_BIN, wayland_env
+from ..wayland.toplevels import (
+    get_active_toplevel,
+    list_toplevels,
+    perform_toplevel_action,
+)
 from .dde_dock import activate_dock_app
 
 
@@ -25,7 +30,6 @@ class FocusGuard:
     def __enter__(self):
         if self.enabled:
             try:
-                from ..atspi.tree import get_active_window
                 self.orig_app, self.orig_win = get_active_window()
             except Exception:
                 pass
@@ -66,8 +70,31 @@ def _build_selectors(target_clean: str, matched_app_id: Optional[str], matched_t
     return list(dict.fromkeys(candidates))
 
 
+def get_active_window() -> Tuple[Optional[str], Optional[str]]:
+    """Get (app_id, title) of the active window via Treeland v3, falling back to AT-SPI."""
+    try:
+        active = get_active_toplevel()
+        if active is not None:
+            return active
+    except Exception:
+        pass
+
+    try:
+        from ..atspi.tree import get_active_window as atspi_get_active_window
+        return atspi_get_active_window()
+    except Exception:
+        return None, None
+
+
 def list_windows() -> List[Dict[str, Any]]:
     """List all toplevel windows on Treeland compositor."""
+    try:
+        toplevels = list_toplevels()
+        if toplevels:
+            return toplevels
+    except Exception:
+        pass
+
     windows: List[Dict[str, Any]] = []
     wlrctl = WLRCTL_BIN or "wlrctl"
     env = wayland_env()
@@ -120,10 +147,16 @@ def list_windows() -> List[Dict[str, Any]]:
 
 
 def focus_window(target: str) -> bool:
-    """Focus/activate a window by app_id or title substring."""
-    target_clean = target.strip()
+    """Focus/activate a window by identifier, app_id, or title substring."""
+    target_clean = str(target).strip()
     if not target_clean:
         return False
+
+    try:
+        if perform_toplevel_action("focus", target_clean):
+            return True
+    except Exception:
+        pass
 
     wlrctl = WLRCTL_BIN or "wlrctl"
     env = wayland_env()
@@ -161,10 +194,16 @@ def focus_window(target: str) -> bool:
 
 
 def _run_toplevel_action(action: str, target: str) -> bool:
-    """Run a wlrctl toplevel action (close/maximize/minimize) with app_id and title resolution."""
-    target_clean = target.strip()
+    """Run a toplevel action (close/maximize/minimize) via Treeland v3 with wlrctl fallback."""
+    target_clean = str(target).strip()
     if not target_clean:
         return False
+
+    try:
+        if perform_toplevel_action(action, target_clean):
+            return True
+    except Exception:
+        pass
 
     wlrctl = WLRCTL_BIN or "wlrctl"
     env = wayland_env()

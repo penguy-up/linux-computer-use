@@ -83,6 +83,7 @@ def test_get_uinput_pointer_uses_screen_size(monkeypatch):
         return inst
 
     monkeypatch.setattr(pointer, "UInputPointer", fake_uinput)
+    monkeypatch.setattr("deepin_computer_use.wayland.outputs.get_desktop_geometry", lambda: (_ for _ in ()).throw(RuntimeError("no wayland")))
     monkeypatch.setattr("deepin_computer_use.screenshot.get_screen_size", lambda: (3840, 2160))
 
     ptr = pointer.get_uinput_pointer()

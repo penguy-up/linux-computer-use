@@ -143,6 +143,52 @@ def doctor_report() -> Dict[str, Any]:
         "detail": atspi_detail,
     })
 
+    # 8. Native Treeland / Wayland Protocols
+    try:
+        from .wayland.client import probe_protocols
+        from .wayland.outputs import get_displays
+
+        protos = probe_protocols()
+        has_copy = "ext_image_copy_capture_manager_v1" in protos
+        has_tl_v3 = "treeland_foreign_toplevel_manager_v3" in protos
+        has_xdg_out = "zxdg_output_manager_v1" in protos
+
+        checks.append({
+            "component": "Background Window Capture (ext_image_copy_capture_v1)",
+            "status": "PASS" if has_copy else "WARN",
+            "detail": (
+                f"v{protos['ext_image_copy_capture_manager_v1']} ready"
+                if has_copy
+                else "Not advertised (falling back to grim)"
+            ),
+        })
+        checks.append({
+            "component": "Treeland Toplevel v3 (treeland_foreign_toplevel_manager_v3)",
+            "status": "PASS" if has_tl_v3 else "WARN",
+            "detail": (
+                f"v{protos['treeland_foreign_toplevel_manager_v3']} ready"
+                if has_tl_v3
+                else "Not advertised (falling back to wlrctl)"
+            ),
+        })
+        displays = get_displays()
+        if displays:
+            disp_summary = ", ".join(
+                f"{d['name']} ({d['logical_width']}x{d['logical_height']}@{d['scale']}x)"
+                for d in displays
+            )
+            checks.append({
+                "component": "Display Geometry & HiDPI (zxdg_output_v1)",
+                "status": "PASS" if has_xdg_out else "WARN",
+                "detail": disp_summary,
+            })
+    except Exception as e:
+        checks.append({
+            "component": "Native Wayland Protocols",
+            "status": "WARN",
+            "detail": f"Probe skipped/failed: {e}",
+        })
+
     # Overall Status
     failures = [c for c in checks if c["status"] == "FAIL"]
     warnings = [c for c in checks if c["status"] == "WARN"]

@@ -3,7 +3,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Deepin](https://img.shields.io/badge/Deepin%20OS-V25.3.0%20Wayland-0078d7.svg)](https://www.deepin.org/)
 [![Compositor](https://img.shields.io/badge/Compositor-Treeland%20(wlroots)-success.svg)](https://github.com/linuxdeepin/treeland)
-[![Version](https://img.shields.io/badge/version-v1.1.0-green.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-v1.2.0-green.svg)](pyproject.toml)
 
 简体中文 | [English](README.en.md)
 
@@ -15,8 +15,8 @@
 
 ## 核心特性
 
-- **⚡ Wayland 原生高效截图**：利用 Treeland 导出的 `zwlr_screencopy_manager_v1`（通过内置 `grim`），实现毫秒级零延迟截屏，无系统弹窗打扰；支持等比缩放、区域裁切、JPEG/PNG 格式压缩及体积控制。
-- **🪟 Treeland 顶层窗口管理**：集成 `zwlr_foreign_toplevel_manager_v1` 协议（通过内置 `wlrctl`），能够枚举、激活聚焦、关闭、最大化/最小化当前桌面运行的 Wayland 与 XWayland 窗口。
+- **⚡ Wayland 原生高效截图 & 后台单窗口捕获**：支持 `ext_image_copy_capture_manager_v1` 后台单窗口抓帧（窗口被遮挡也能抓、无需切焦点），全屏/区域截屏采用 `grim -` 内存管道零落盘；支持等比缩放、区域裁切、JPEG/PNG 格式压缩及体积控制。
+- **🪟 Treeland v3 顶层窗口与多屏 HiDPI 管理**：原生集成 `treeland_foreign_toplevel_manager_v3` 与 `zxdg_output_manager_v1`（保留 `wlrctl` 回退），支持枚举窗口 `pid`/`identifier`/`states`、精确读取激活窗口、按标识控制窗口以及多屏与分数缩放坐标归一化。
 - **🛡️ 零抢占 / 不扰民模式 (Non-Disruptive Mode)**：
   - **AT-SPI 纯语义输入与点击**：通过 `set_accessibility_text` 与 `perform_accessibility_action`，直接经由 D-Bus 接口在后台向目标控件写入文本或触发动作，**完全不移动物理鼠标，不抢夺键盘焦点**。
   - **光标保护机制 (Cursor Guard)**：物理点击与拖拽支持 `restore_cursor` 参数，在毫秒级瞬态动作完成后瞬间将物理鼠标指针复原回原坐标，绝不打乱用户当前鼠标轨迹。
@@ -34,8 +34,8 @@
 
 | 工具名称 | 描述 |
 | :--- | :--- |
-| `screenshot` | 截取屏幕画面，支持缩放、格式（png/jpeg）、压缩质量、矩形裁切与光标显示。 |
-| `list_windows` | 列出当前桌面所有活动的 Wayland 与 XWayland 顶层窗口（含 app_id 与标题）。 |
+| `screenshot` | 截取屏幕、指定显示器（`output`）或后台单窗口（`window`）画面，支持缩放、格式（png/jpeg）、压缩质量、矩形裁切与光标显示。 |
+| `list_windows` | 列出当前桌面所有活动的 Wayland 与 XWayland 顶层窗口（含 `app_id`、标题、`pid`、`identifier` 与实时状态）。 |
 | `get_active_window` | 获取当前正在前台聚焦/激活的应用名称与窗口标题。 |
 | `focus_window` | 通过 `app_id` 或标题关键词聚焦并激活目标窗口。 |
 | `close_window` | 通过 `app_id` 或标题关闭指定窗口。 |
@@ -51,7 +51,8 @@
 | `set_accessibility_text` | **【零扰民】** 直接通过 AT-SPI 向控件注入文本，**不移动光标、不切走焦点**。 |
 | `perform_accessibility_action` | **【零扰民】** 直接通过 AT-SPI 触发控件语义动作（点击、展开等），**无需鼠标光标参与**。 |
 | `get_cursor_position` | 获取当前鼠标光标所在坐标。 |
-| `get_screen_size` | 获取屏幕分辨率与逻辑尺寸。 |
+| `get_screen_size` | 获取逻辑与物理桌面分辨率、主屏缩放因子及显示器数量。 |
+| `list_displays` | 列出所有活动显示器的逻辑/物理分辨率、位置偏移及 HiDPI 分数缩放因子。 |
 | `list_accessible_apps` | 列出在 AT-SPI 辅助功能总线上注册的所有应用程序。 |
 | `get_accessibility_tree` | 提取全局或指定应用的 UI 控件层次结构与边界框。 |
 | `launch_isolated_app` | 在独立隔离环境中拉起后台应用，不与用户桌面产生交互冲突。 |

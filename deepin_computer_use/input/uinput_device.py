@@ -17,7 +17,7 @@ except ImportError:
 class UInputPointer:
     """Virtual absolute pointer device using Linux kernel /dev/uinput."""
 
-    def __init__(self, width: int = 2560, height: int = 1600):
+    def __init__(self, width: int = 2560, height: int = 1600, origin_x: int = 0, origin_y: int = 0):
         if not HAVE_EVDEV:
             raise RuntimeError("evdev library is not installed or available")
 
@@ -29,6 +29,8 @@ class UInputPointer:
 
         self.width = max(1, width)
         self.height = max(1, height)
+        self.origin_x = origin_x
+        self.origin_y = origin_y
         self.current_x = self.width // 2
         self.current_y = self.height // 2
 
@@ -67,9 +69,9 @@ class UInputPointer:
         time.sleep(0.3)
 
     def move_to(self, x: int, y: int):
-        """Move cursor to absolute coordinates."""
-        clamped_x = max(0, min(self.width, x))
-        clamped_y = max(0, min(self.height, y))
+        """Move cursor to absolute logical coordinates (accounting for multi-monitor origin)."""
+        clamped_x = max(0, min(self.width, x - self.origin_x))
+        clamped_y = max(0, min(self.height, y - self.origin_y))
         self.current_x = clamped_x
         self.current_y = clamped_y
 
