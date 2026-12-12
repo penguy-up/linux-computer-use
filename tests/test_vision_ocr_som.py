@@ -188,3 +188,71 @@ def test_screenshot_som_and_mcp_vision_tools(monkeypatch):
     r4 = asyncio.run(server.handle_request({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "click_mark", "arguments": {"mark_id": 1}}}))
     assert not r4["result"]["isError"]
     assert clicked == [(30, 20)]
+
+
+def test_ocr_frame_cache_hit_and_clear(monkeypatch):
+    ocr.clear_ocr_cache()
+    calls = [0]
+
+    def fake_engine(arr, use_cls=False):
+        calls[0] += 1
+        return [([[5, 5], [45, 5], [45, 25], [5, 25]], "确定", 0.98)], [0.1]
+
+    monkeypatch.setattr(ocr, "_get_ocr_engine", lambda: fake_engine)
+    img = Image.new("RGB", (200, 100), color=(250, 250, 250))
+
+    b1 = ocr.extract_text_boxes(img)
+    b2 = ocr.extract_text_boxes(img)
+    assert calls[0] == 1
+    assert b1 == b2
+
+    ocr.clear_ocr_cache()
+    b3 = ocr.extract_text_boxes(img)
+    assert calls[0] == 2
+    assert b3 == b1
+
+
+def test_som_auto_ocr_threshold_skips_when_atspi_sufficient(monkeypatch):
+    atspi_nodes = [
+        {
+            "role": "application",
+            "name": "app",
+            "children": [
+                {
+                    "role": "push button",
+                    "name": "Btn1",
+                    "actions": ["click"],
+                    "bounds": {"x": 10, "y": 10, "width": 50, "height": 20},
+                    "children": [],
+                },
+                {
+                    "role": "push button",
+                    "name": "Btn2",
+                    "actions": ["click"],
+                    "bounds": {"x": 80, "y": 10, "width": 50, "height": 20},
+                    "children": [],
+                },
+            ],
+        }
+    ]
+    monkeypatch.setattr("deepin_computer_use.atspi.get_accessibility_tree", lambda **kwargs: atspi_nodes)
+    monkeypatch.setattr(som, "is_ocr_available", lambda: (True, "ok"))
+
+    ocr_called = [0]
+
+    def fake_ocr(img, min_confidence=0.55):
+        ocr_called[0] += 1
+        return [{"text": "Extra", "confidence": 0.9, "x": 10, "y": 50, "width": 40, "height": 20, "center_x": 30, "center_y": 60}]
+
+    monkeypatch.setattr(som, "extract_text_boxes", fake_ocr)
+    img = Image.new("RGB", (400, 300), color=(255, 255, 255))
+
+    # threshold=2 -> AT-SPI has 2 nodes -> OCR skipped
+    marks_skip = som.collect_som_marks(img, {"scale_x": 1.0, "scale_y": 1.0}, auto_ocr_threshold=2)
+    assert ocr_called[0] == 0
+    assert len(marks_skip) == 2
+
+    # threshold=3 -> AT-SPI has 2 < 3 -> OCR invoked
+    marks_run = som.collect_som_marks(img, {"scale_x": 1.0, "scale_y": 1.0}, auto_ocr_threshold=3)
+    assert ocr_called[0] == 1
+    assert len(marks_run) == 3

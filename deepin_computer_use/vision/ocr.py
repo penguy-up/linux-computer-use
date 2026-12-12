@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import base64
+from collections import OrderedDict
+import hashlib
 import importlib.util
 import io
+import os
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -13,6 +16,15 @@ from PIL import Image
 
 _ocr_engine: Any = None
 _ocr_lock = threading.Lock()
+_ocr_cache: OrderedDict[Tuple[bytes, int, float], List[Dict[str, Any]]] = OrderedDict()
+_ocr_cache_lock = threading.Lock()
+_OCR_CACHE_MAX_ITEMS = 4
+
+
+def clear_ocr_cache() -> None:
+    """Clear the in-memory OCR frame cache."""
+    with _ocr_cache_lock:
+        _ocr_cache.clear()
 
 
 def is_ocr_available() -> Tuple[bool, str]:
@@ -38,14 +50,22 @@ def _get_ocr_engine() -> Any:
             raise RuntimeError(f"Local OCR unavailable: {reason}")
         from rapidocr_onnxruntime import RapidOCR
 
-        _ocr_engine = RapidOCR()
+        threads = min(4, os.cpu_count() or 4)
+        try:
+            _ocr_engine = RapidOCR(
+                use_cls=False,
+                det_limit_side_len=736,
+                intra_op_num_threads=threads,
+            )
+        except TypeError:
+            _ocr_engine = RapidOCR()
         return _ocr_engine
 
 
 def extract_text_boxes(
     image: Image.Image,
     min_confidence: float = 0.5,
-    max_side: int = 1600,
+    max_side: int = 1280,
 ) -> List[Dict[str, Any]]:
     """Run local OCR on a PIL Image and return text boxes in image pixel coordinates."""
     import numpy as np
@@ -66,6 +86,14 @@ def extract_text_boxes(
         work_img = work_img.resize((new_w, new_h), Image.Resampling.BILINEAR)
         inv_scale_x = orig_w / float(new_w)
         inv_scale_y = orig_h / float(new_h)
+
+    frame_sig = hashlib.blake2b(work_img.tobytes(), digest_size=16).digest()
+    cache_key = (frame_sig, max_side, round(float(min_confidence), 3))
+    with _ocr_cache_lock:
+        cached = _ocr_cache.get(cache_key)
+        if cached is not None:
+            _ocr_cache.move_to_end(cache_key)
+            return [dict(b) for b in cached]
 
     engine = _get_ocr_engine()
     arr = np.array(work_img)
@@ -101,6 +129,10 @@ def extract_text_boxes(
         })
 
     boxes.sort(key=lambda b: (b["y"] // 16, b["x"]))
+    with _ocr_cache_lock:
+        _ocr_cache[cache_key] = [dict(b) for b in boxes]
+        while len(_ocr_cache) > _OCR_CACHE_MAX_ITEMS:
+            _ocr_cache.popitem(last=False)
     return boxes
 
 

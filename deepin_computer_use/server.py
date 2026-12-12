@@ -122,8 +122,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                 },
                 "som_sources": {
                     "type": "string",
-                    "enum": ["both", "atspi", "ocr"],
-                    "description": "Which sources to include when `som=true` (default: 'both').",
+                    "enum": ["auto", "both", "atspi", "ocr"],
+                    "description": "Which sources to include when `som=true` ('auto' skips OCR when AT-SPI already finds sufficient controls; default: 'auto').",
                 },
             },
         },
@@ -902,7 +902,7 @@ class MCPServer:
             output = args.get("output")
             align_logical = bool(args.get("align_logical", True))
             som = bool(args.get("som", False))
-            som_sources = str(args.get("som_sources", "both"))
+            som_sources = str(args.get("som_sources", "auto"))
 
             res = await asyncio.to_thread(
                 capture_screenshot,

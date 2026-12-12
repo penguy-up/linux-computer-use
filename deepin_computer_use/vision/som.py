@@ -77,6 +77,7 @@ def collect_som_marks(
     include_ocr: bool = True,
     app_name: Optional[str] = None,
     max_marks: int = 80,
+    auto_ocr_threshold: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """Collect and deduplicate interactive UI marks from AT-SPI and local OCR."""
     global _last_som_marks
@@ -133,7 +134,12 @@ def collect_som_marks(
         except Exception:
             pass
 
-    if include_ocr and is_ocr_available()[0]:
+    should_run_ocr = include_ocr and is_ocr_available()[0]
+    if should_run_ocr and auto_ocr_threshold is not None and include_atspi:
+        if len(candidates) >= auto_ocr_threshold:
+            should_run_ocr = False
+
+    if should_run_ocr:
         try:
             ocr_boxes = extract_text_boxes(image, min_confidence=0.55)
             for ob in ocr_boxes:

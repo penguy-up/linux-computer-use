@@ -181,7 +181,7 @@ def capture_screenshot(
     align_logical: bool = True,
     allow_unsafe_capture: bool = False,
     som: bool = False,
-    som_sources: str = "both",
+    som_sources: str = "auto",
 ) -> Dict[str, Any]:
     """Capture, process, downscale/compress, and encode screenshot as MCP payload.
 
@@ -434,12 +434,13 @@ def capture_screenshot(
                 "offset_y": offset_y,
                 "display_scale": extra_meta.get("display_scale", 1.0),
             }
-            src_mode = (som_sources or "both").strip().lower()
+            src_mode = (som_sources or "auto").strip().lower()
             marks = collect_som_marks(
                 img,
                 som_mapping,
-                include_atspi=(src_mode in ("both", "atspi")),
-                include_ocr=(src_mode in ("both", "ocr")),
+                include_atspi=(src_mode in ("auto", "both", "atspi")),
+                include_ocr=(src_mode in ("auto", "both", "ocr")),
+                auto_ocr_threshold=8 if src_mode == "auto" else None,
             )
             img = annotate_som_image(img, marks)
             extra_meta["som_marks"] = [
