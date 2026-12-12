@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import os
-import platform
 import shutil
 from pathlib import Path
 
 # Base directories
 PACKAGE_ROOT = Path(__file__).parent.resolve()
 PROJECT_ROOT = PACKAGE_ROOT.parent.resolve()
-BUNDLED_BIN_DIR = PROJECT_ROOT / "bin"
 VENDOR_DIR = PACKAGE_ROOT / "vendor"
 
 # Add vendor directory to sys.path if present
@@ -20,7 +18,7 @@ if VENDOR_DIR.exists() and str(VENDOR_DIR) not in sys.path:
 
 
 def find_executable(name: str) -> str | None:
-    """Find executable by checking system PATH and standard dirs first, then bundled bin on x86_64."""
+    """Find executable in system PATH or standard user/system directories."""
     # 1. Check system PATH (native distro packages always win)
     system_path = shutil.which(name)
     if system_path:
@@ -31,12 +29,6 @@ def find_executable(name: str) -> str | None:
     for fallback in [f"/usr/bin/{name}", f"/usr/local/bin/{name}", user_local_bin]:
         if os.path.isfile(fallback) and os.access(fallback, os.X_OK):
             return fallback
-
-    # 3. Check bundled bin dir only on x86_64 (bin/ contains x86-64 ELFs)
-    if platform.machine().lower() in ("x86_64", "amd64"):
-        bundled_path = BUNDLED_BIN_DIR / name
-        if bundled_path.is_file() and os.access(bundled_path, os.X_OK):
-            return str(bundled_path)
 
     return None
 

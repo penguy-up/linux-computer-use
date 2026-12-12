@@ -1,9 +1,13 @@
 # Third-Party Notices
 
-This repository includes precompiled x86-64 Linux helper binaries in `bin/` as optional fallbacks when system-installed equivalents are unavailable:
+`deepin-computer-use` is distributed as a pure-Python, architecture-independent package (`py3-none-any`) supporting `x86_64`, `arm64`, and `loongarch64` via native Python Wayland protocol bindings.
 
-- **`bin/grim`** — Screenshot utility for Wayland (`zwlr_screencopy_manager_v1`), from [emersion/grim](https://sr.ht/~emersion/grim/), licensed under the **MIT License**.
-- **`bin/wlrctl`** — Command-line utility for Wayland compositors (`zwlr_foreign_toplevel_manager_v1`), from [jesseleite/wlrctl](https://git.sr.ht/~brocellous/wlrctl), licensed under the **MIT License**.
-- **`bin/wtype`** — `xdotool type` equivalent for Wayland (`zwp_virtual_keyboard_manager_v1`), from [atx/wtype](https://github.com/atx/wtype), licensed under the **MIT License**.
+When native Wayland protocols are unavailable on an environment, the following optional system CLI tools may be used as fallbacks if installed from your distribution's repositories:
 
-On non-x86_64 architectures or when native system binaries are installed in `PATH`, `deepin-computer-use` automatically prefers the system-installed binaries over `bin/`.
+| Utility | Purpose | License |
+| :--- | :--- | :--- |
+| `grim` ([emersion/grim](https://sr.ht/~emersion/grim/)) | Wayland screencopy fallback | MIT |
+| `wlrctl` ([jesseleite/wlrctl](https://git.sr.ht/~brocellous/wlrctl)) | Toplevel window fallback | MIT |
+| `wtype` ([atx/wtype](https://github.com/atx/wtype)) | Virtual keyboard fallback | MIT |
+| `wl-copy` ([wl-clipboard](https://github.com/bugaevc/wl-clipboard)) | Clipboard paste fallback | GPL-3.0 |
+| `bwrap` ([bubblewrap](https://github.com/containers/bubblewrap)) | Optional isolated app sandbox | LGPL-2.0+ |

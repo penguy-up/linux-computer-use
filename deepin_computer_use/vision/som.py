@@ -78,6 +78,7 @@ def collect_som_marks(
     app_name: Optional[str] = None,
     max_marks: int = 80,
     auto_ocr_threshold: Optional[int] = None,
+    include_grounding: bool = False,
 ) -> List[Dict[str, Any]]:
     """Collect and deduplicate interactive UI marks from AT-SPI and local OCR."""
     global _last_som_marks
@@ -158,6 +159,28 @@ def collect_som_marks(
         except Exception:
             pass
 
+    if include_grounding:
+        try:
+            from .grounding import get_grounder
+
+            grounder = get_grounder()
+            if grounder is not None:
+                for gb in grounder.detect_elements(image):
+                    cand = {
+                        "source": "grounding",
+                        "label": str(gb.get("label") or "").strip(),
+                        "role": str(gb.get("role") or "icon"),
+                        "x": int(gb["x"]),
+                        "y": int(gb["y"]),
+                        "width": max(1, int(gb["width"])),
+                        "height": max(1, int(gb["height"])),
+                    }
+                    if any(_box_iou(cand, existing) > 0.55 for existing in candidates):
+                        continue
+                    candidates.append(cand)
+        except Exception:
+            pass
+
     candidates.sort(key=lambda c: (c["y"] // 16, c["x"]))
     marks: List[Dict[str, Any]] = []
     new_map: Dict[int, Dict[str, Any]] = {}
@@ -197,7 +220,13 @@ def annotate_som_image(image: Image.Image, marks: List[Dict[str, Any]]) -> Image
     for m in marks:
         x0, y0 = int(m["x"]), int(m["y"])
         x1, y1 = x0 + int(m["width"]), y0 + int(m["height"])
-        color = (0, 180, 255) if m.get("source") == "atspi" else (255, 110, 40)
+        src = m.get("source")
+        if src == "atspi":
+            color = (0, 180, 255)
+        elif src == "grounding":
+            color = (60, 200, 90)
+        else:
+            color = (255, 110, 40)
         draw.rectangle([x0, y0, x1, y1], outline=color, width=2)
 
         tag = str(m["id"])

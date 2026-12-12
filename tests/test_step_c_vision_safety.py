@@ -303,3 +303,70 @@ def test_virtual_keyboard_modifier_uppercase_does_not_add_shift(monkeypatch):
     assert vk.press_key_combo([], "F") is True
     mod_events = [struct.unpack_from("<IIII", p, 0)[0] for _o, op, p in sent if op == 2]
     assert mod_events[0] == virtual_keyboard.MODIFIER_BITS["shift"]
+
+
+def test_hitl_confirmable_tools_declare_confirmed_schema():
+    from deepin_computer_use.safety import HITL_CONFIRMABLE_TOOLS
+    from deepin_computer_use.server import TOOLS_DEFINITIONS
+
+    by_name = {t["name"]: t for t in TOOLS_DEFINITIONS}
+    for name in HITL_CONFIRMABLE_TOOLS:
+        assert name in by_name
+        props = by_name[name]["inputSchema"].get("properties", {})
+        assert "confirmed" in props
+        assert props["confirmed"]["type"] == "boolean"
+
+
+def test_audit_logger_keyframe_extension_matches_mime(tmp_path):
+    log_file = tmp_path / "audit.jsonl"
+    logger = AuditLogger(log_path=str(log_file), save_keyframes=True)
+
+    jpeg_b64 = base64.b64encode(b"\xff\xd8\xff\xe0").decode("ascii")
+    png_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\n").decode("ascii")
+
+    e1 = logger.record("mouse_click", {"x": 10, "y": 20}, image_b64=jpeg_b64, image_mime="image/jpeg")
+    e2 = logger.record("screenshot", {}, image_b64=png_b64, image_mime="image/png")
+    e3 = logger.record("wait", {}, image_b64=jpeg_b64)
+
+    assert e1 is not None and e1["keyframe_path"].endswith("00001_mouse_click.jpg")
+    assert e2 is not None and e2["keyframe_path"].endswith("00002_screenshot.png")
+    assert e3 is not None and e3["keyframe_path"].endswith("00003_wait.jpg")
+    assert (tmp_path / "keyframes" / "00001_mouse_click.jpg").exists()
+    assert (tmp_path / "keyframes" / "00002_screenshot.png").exists()
+    assert (tmp_path / "keyframes" / "00003_wait.jpg").exists()
+
+
+def test_mcp_server_return_screenshot_saves_jpg_keyframe(monkeypatch, tmp_path):
+    log_file = tmp_path / "audit.jsonl"
+    monkeypatch.setenv("DCU_HITL_MODE", "off")
+    monkeypatch.setenv("DCU_AUDIT_LOG", str(log_file))
+    monkeypatch.setenv("DCU_AUDIT_KEYFRAMES", "1")
+
+    monkeypatch.setattr("deepin_computer_use.server.mouse_click", lambda *a, **kw: True)
+    monkeypatch.setattr(
+        "deepin_computer_use.server.capture_screenshot",
+        lambda **kw: {
+            "base64_data": base64.b64encode(b"\xff\xd8\xff\xe0").decode("ascii"),
+            "mime_type": "image/jpeg",
+            "width": 1280,
+            "height": 800,
+        },
+    )
+
+    server = MCPServer()
+    resp = asyncio.run(
+        server.handle_request({
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "tools/call",
+            "params": {
+                "name": "mouse_click",
+                "arguments": {"x": 100, "y": 200, "wait_ms": 0, "return_screenshot": True},
+            },
+        })
+    )
+    assert not resp["result"]["isError"]
+    entries = load_audit_log(str(log_file))
+    assert len(entries) == 1
+    assert entries[0]["keyframe_path"].endswith("00001_mouse_click.jpg")
+    assert (tmp_path / "keyframes" / "00001_mouse_click.jpg").exists()

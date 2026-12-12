@@ -38,12 +38,12 @@
 
 ## 三、后续演进方向（专注 Deepin + 复用成熟生态）
 
-1. **OCR 推理加速与专用图标定位接入** ✅（感知缓存已完成）
+1. **OCR 推理加速与专用图标定位接入** ✅
    - 已落地 `compute_frame_dhash` + 64-bit 感知哈希 LRU 缓存（解决动态光标闪烁导致的精确哈希未命中）与 `det_limit_side_len=736` 多线程调优。
-   - 对纯图标无文字场景，保留可插拔视觉定位接口，可按需接入开源 **`OmniParser v2`** 或 **`UI-TARS`** 等专用 GUI Grounding 模型。
+   - 已提供可插拔视觉 Grounding 接口（`deepin_computer_use/vision/grounding.py`），内置 `OmniParserGrounder`（OmniParser v2）与 `UITarsGrounder`（UI-TARS），支持与 SoM 融合。
 2. **真·后台无打扰虚拟桌面（复用现成 Headless 合成器 + `bwrap`）** ✅
    - 已落地 `create_isolated_desktop` / `list_isolated_desktops` / `stop_isolated_desktop` 与 `launch_isolated_app(create_desktop=..., sandbox=True)`，支持 Treeland Headless、`labwc`、`sway`、`weston` 与 `/usr/bin/bwrap` 沙箱，并完成全链路 `socket_path` 隔离（`WaylandVirtualPointer` + `WaylandVirtualKeyboard` + `ext_image_copy_capture_v1`）。
 3. **对接上层生态与生产级护栏**
    - **上层生态复用** ✅：已提供零依赖 `trycua/cua` 兼容后端适配器（`deepin_computer_use/adapters/cua_backend.py`，详见 [CUA_ADAPTER.md](CUA_ADAPTER.md)），同时支持直连主桌面与指向隔离虚拟桌面。
    - **安全策略与 HITL** ✅：已落地 `deepin_computer_use/safety.py`，提供 `DCU_HITL_MODE`（`off`/`confirm`/`strict`）高危操作确认钩子（`needs_user_confirmation`）与 `DCU_AUDIT_LOG` JSONL + 关键帧 PNG 操作回放日志。
-   - **多架构分发**：移除仓库内嵌 x86-64 预编译二进制依赖，支持 Deepin 主流架构（`x86_64`、`arm64`、`loongarch64`）标准化打包。
+   - **多架构分发** ✅：已移除仓库内嵌 x86-64 预编译二进制依赖，输出纯 Python `py3-none-any` wheel，原生支持 Deepin 主流架构（`x86_64`、`arm64`、`loongarch64`）。

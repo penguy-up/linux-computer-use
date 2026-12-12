@@ -43,6 +43,17 @@ _STRICT_ONLY_TOOLS = {
     "stop_isolated_desktop",
 }
 
+HITL_CONFIRMABLE_TOOLS = (
+    "press_key",
+    "type_text",
+    "set_accessibility_text",
+    "launch_isolated_app",
+    "click_text",
+    "close_window",
+    "stop_isolated_app",
+    "stop_isolated_desktop",
+)
+
 _SENSITIVE_ARG_KEYS = ("password", "token", "secret", "passwd", "api_key")
 
 
@@ -123,8 +134,24 @@ def _redact_args(args: Dict[str, Any]) -> Dict[str, Any]:
     return redacted
 
 
+def _keyframe_extension(image_mime: Optional[str], raw_bytes: bytes) -> str:
+    """Resolve keyframe file extension from MIME type with magic-byte fallback."""
+    mime = (image_mime or "").strip().lower()
+    if mime in ("image/jpeg", "image/jpg"):
+        return ".jpg"
+    if mime == "image/webp":
+        return ".webp"
+    if mime == "image/png":
+        return ".png"
+    if raw_bytes.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if raw_bytes.startswith(b"RIFF") and raw_bytes[8:12] == b"WEBP":
+        return ".webp"
+    return ".png"
+
+
 class AuditLogger:
-    """Thread-safe JSONL + optional keyframe PNG audit logger."""
+    """Thread-safe JSONL + optional keyframe audit logger."""
 
     def __init__(
         self,
@@ -155,6 +182,7 @@ class AuditLogger:
         needs_confirmation: bool = False,
         result_summary: str = "",
         image_b64: Optional[str] = None,
+        image_mime: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """Append one audit record to the JSONL file (no-op if no log path configured)."""
         log_path = self._resolve_log_path()
@@ -169,10 +197,12 @@ class AuditLogger:
                 kf_dir = os.path.join(os.path.dirname(os.path.abspath(log_path)), "keyframes")
                 os.makedirs(kf_dir, exist_ok=True)
                 safe_tool = re.sub(r"[^a-zA-Z0-9_-]+", "_", tool_name)
-                keyframe_path = os.path.join(kf_dir, f"{seq:05d}_{safe_tool}.png")
                 try:
+                    raw_bytes = base64.b64decode(image_b64)
+                    ext = _keyframe_extension(image_mime, raw_bytes)
+                    keyframe_path = os.path.join(kf_dir, f"{seq:05d}_{safe_tool}{ext}")
                     with open(keyframe_path, "wb") as kf:
-                        kf.write(base64.b64decode(image_b64))
+                        kf.write(raw_bytes)
                 except Exception:
                     keyframe_path = None
 

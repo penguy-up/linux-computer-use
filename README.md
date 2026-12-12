@@ -3,7 +3,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Deepin](https://img.shields.io/badge/Deepin%20OS-V25.3.0%20Wayland-0078d7.svg)](https://www.deepin.org/)
 [![Compositor](https://img.shields.io/badge/Compositor-Treeland%20(wlroots)-success.svg)](https://github.com/linuxdeepin/treeland)
-[![Version](https://img.shields.io/badge/version-v1.2.0-green.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-v1.3.0-green.svg)](pyproject.toml)
 
 简体中文 | [English](README.en.md)
 
@@ -17,17 +17,20 @@
 
 - **⚡ Wayland 原生高效截图 & 后台单窗口捕获**：支持 `ext_image_copy_capture_manager_v1`（SHM 全屏输出 + `zwp_linux_dmabuf_v1` + `libgbm` **后台被遮挡单窗口抓帧**），并保留 `grim -` 内存管道自动降级；支持等比缩放、区域裁切、JPEG/PNG 压缩及体积控制。
 - **🪟 Treeland v3 窗口、工作区与多屏 HiDPI 管理**：原生集成 `treeland_foreign_toplevel_manager_v3`（含 `pid`/`identifier`/`outputs`/`parent_identifier`/`states`）、`treeland_output_manager_v2` 主屏识别、`zxdg_output_manager_v1` 分数缩放归一化、`ext_workspace_manager_v1` 虚拟工作区管理及 `treeland_compositor_action_v1` 安全合成器动作。
-- **🔍 本地 OCR + Set-of-Mark (SoM) 混合定位**：可选集成 `rapidocr-onnxruntime`（`pip install -e ".[ocr]"`）提供 `find_text`、`click_text`、`wait_for_text`，弥补微信、小程序等 AT-SPI 盲区；`screenshot(som=true)` 自动融合 AT-SPI 与 OCR 绘制编号框并配合 `click_mark` 精确点击。
+- **🔍 本地 OCR + Set-of-Mark (SoM) + 可插拔视觉 Grounding**：可选集成 `rapidocr-onnxruntime`（`pip install -e ".[ocr]"`）提供 `find_text`、`click_text`、`wait_for_text`，支持 `active_window_only` 后台窗口定向 OCR 与 64-bit 感知哈希（dHash）帧缓存；`screenshot(som=true)` 自动融合 AT-SPI 与 OCR 绘制编号框并配合 `click_mark` 精确点击；并通过 `DCU_GROUNDING_BACKEND`（`omniparser` / `uitars`）+ `DCU_GROUNDING_URL` 支持纯图标定位。
+- **📐 归一化坐标与轻量动作回传**：坐标工具支持 `coordinate_space="normalized"`（`0–1000` 空间自动映射至目标桌面/虚拟屏逻辑分辨率），动作工具支持 `return_screenshot=true` 以轻量 JPEG 实时回传画面。
 - **🛡️ 零抢占 / 不扰民模式 (Non-Disruptive Mode)**：
   - **AT-SPI 纯语义输入与点击**：通过 `set_accessibility_text` 与 `perform_accessibility_action`，直接经由 D-Bus 接口在后台向目标控件写入文本或触发动作，**完全不移动物理鼠标，不抢夺键盘焦点**。
   - **光标保护机制 (Cursor Guard)**：物理点击与拖拽支持 `restore_cursor` 参数，在毫秒级瞬态动作完成后瞬间将物理鼠标指针复原回原坐标，绝不打乱用户当前鼠标轨迹。
   - **焦点保护机制 (Focus Guard)**：击键与文本输入支持 `restore_focus` 参数，操作完成后自动将桌面焦点切回用户原本正在输入的窗口。
-  - **独立沙箱会话 (Isolated Session)**：提供 `launch_isolated_app`、`list_isolated_apps`、`stop_isolated_app`，支持为后台任务提供隔离的运行环境，彻底与当前桌面绝缘。
+  - **Headless 虚拟桌面与 `bwrap` 沙箱**：提供 `create_isolated_desktop` / `list_isolated_desktops` / `stop_isolated_desktop`（支持 Treeland Headless、`labwc`、`sway`、`weston`）与 `launch_isolated_app(sandbox=True)`，实现 `desktop_id` / `socket_path` 全链路隔离，彻底与当前宿主桌面绝缘。
+- **🔒 HITL 安全护栏与审计回放**：支持 `DCU_HITL_MODE`（`off` / `confirm` / `strict`）高危操作确认钩子（需确认时返回 `needs_user_confirmation=true`，经用户确认后带 `confirmed=true` 重放），以及 `DCU_AUDIT_LOG` JSONL 操作日志与 `DCU_AUDIT_KEYFRAMES=1` 关键帧落盘回放。
+- **🔌 兼容 `trycua/cua` 生态适配器**：内置零依赖 `DeepinCuaInterface` / `DeepinCuaComputer`（详见 [docs/CUA_ADAPTER.md](docs/CUA_ADAPTER.md)），支持直连主桌面或指向隔离虚拟桌面。
 - **⌨️ 持久化 Wayland 虚拟键盘与原生剪贴板**：纯 Python 持久化连接 `zwp_virtual_keyboard_manager_v1`（零 fork + 首键丢失预热）与 `ext_data_control_manager_v1`（毫秒级中文粘贴与剪贴板自动还原），支持 `treeland_keyboard_state_notify_v1`（Caps/Num Lock 状态感知），并保留 `wtype` / `wl-copy` 回退。
 - **🖱️ 高精度鼠标与指针控制**：支持基于 `/dev/uinput` 的绝对坐标指针设备，将逻辑桌面像素精确映射到屏幕，并具备 `ydotool` 与 XWayland `xdotool` 回退机制。
 - **♿ AT-SPI 无障碍组件树提取**：集成 Linux AT-SPI 2.0，可遍历当前系统及目标应用的 UI 控件树、获取控件边界坐标、获取当前前台激活窗口（`get_active_window`）。
 - **🩺 自带 Doctor 系统诊断**：提供 CLI 和 MCP 工具级别的自检报告，覆盖操作系统、Treeland 合成器、Wayland 协议可用性、权限状态和辅助功能总线。
-- **📦 内置免安装独立辅助工具**：在 `bin/` 目录下内置了经过系统适配验证的 `grim`、`wlrctl`、`wtype` 独立工具，开箱即用，无需额外使用 `sudo apt` 安装依赖。
+- **📦 纯 Python 多架构分发（`x86_64` / `arm64` / `loongarch64`）**：全链路采用原生 Python Wayland 协议，不捆绑平台预编译二进制（`py3-none-any`）；如需旧版命令行兜底，可通过 `apt install grim wl-clipboard` 按需安装。
 
 ---
 
@@ -67,7 +70,10 @@
 | `list_displays` | 列出所有活动显示器的逻辑/物理分辨率、位置偏移及 HiDPI 分数缩放因子。 |
 | `list_accessible_apps` | 列出在 AT-SPI 辅助功能总线上注册的所有应用程序。 |
 | `get_accessibility_tree` | 提取全局或指定应用的 UI 控件层次结构与边界框。 |
-| `launch_isolated_app` | 在独立隔离环境中拉起后台应用，不与用户桌面产生交互冲突。 |
+| `create_isolated_desktop` | 启动独立的 Headless Wayland 虚拟桌面（支持 `treeland`、`labwc`、`sway`、`weston`）。 |
+| `list_isolated_desktops` | 列出当前活跃的隔离虚拟桌面及其 `desktop_id` 与 `socket_path`。 |
+| `stop_isolated_desktop` | 停止并清理指定的隔离虚拟桌面会话。 |
+| `launch_isolated_app` | 在独立隔离环境或虚拟桌面中拉起应用（支持 `bwrap` 沙箱），不与宿主桌面冲突。 |
 | `list_isolated_apps` | 列出所有正在运行的隔离应用实例。 |
 | `stop_isolated_app` | 终止指定的隔离应用。 |
 | `doctor` | 输出系统与 Treeland 环境的健康度诊断报告。 |
@@ -105,6 +111,18 @@ python3 -m deepin_computer_use --screenshot test.png
     }
   }
 }
+```
+
+---
+
+## HITL 安全护栏与审计日志
+
+可通过环境变量启用敏感操作人工确认（Human-in-the-Loop）与全链路审计回放：
+
+```bash
+export DCU_HITL_MODE=confirm          # off (默认) | confirm (高危快捷键/破坏性命令/支付删除关键词) | strict (额外拦截关闭窗口与停止隔离会话)
+export DCU_AUDIT_LOG=/tmp/dcu-audit.jsonl
+export DCU_AUDIT_KEYFRAMES=1          # 可选：保存每次含截图工具返回的关键帧图像至 keyframes/
 ```
 
 ---

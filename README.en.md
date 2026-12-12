@@ -3,7 +3,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Deepin](https://img.shields.io/badge/Deepin%20OS-V25.3.0%20Wayland-0078d7.svg)](https://www.deepin.org/)
 [![Compositor](https://img.shields.io/badge/Compositor-Treeland%20(wlroots)-success.svg)](https://github.com/linuxdeepin/treeland)
-[![Version](https://img.shields.io/badge/version-v1.2.0-green.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-v1.3.0-green.svg)](pyproject.toml)
 
 [简体中文](README.md) | English
 
@@ -17,17 +17,20 @@ Inspired by [ilysenko/codex-desktop-linux](https://github.com/ilysenko/codex-des
 
 - **⚡ Native Wayland Screencopy & Background Window Capture**: Uses `ext_image_copy_capture_manager_v1` (SHM output capture + `zwp_linux_dmabuf_v1` & `libgbm` occluded-safe background per-window capture) with `grim -` stdout pipe fallback. Supports downscaling, cropping, JPEG/PNG format selection, and payload size bounds.
 - **🪟 Treeland v3 Window, Workspace & HiDPI Management**: Native integration with `treeland_foreign_toplevel_manager_v3` (`pid`, `identifier`, `outputs`, `parent_identifier`, `states`), `treeland_output_manager_v2` primary display detection, `zxdg_output_manager_v1` fractional-scale normalization, `ext_workspace_manager_v1` virtual workspaces, and `treeland_compositor_action_v1` safe actions.
-- **🔍 Local OCR + Set-of-Mark (SoM) Grounding**: Optional `rapidocr-onnxruntime` (`pip install -e ".[ocr]"`) powers `find_text`, `click_text`, and `wait_for_text` for apps without AT-SPI trees; `screenshot(som=true)` overlays numbered AT-SPI + OCR marks for `click_mark`.
+- **🔍 Local OCR + Set-of-Mark (SoM) + Pluggable Grounding**: Optional `rapidocr-onnxruntime` (`pip install -e ".[ocr]"`) powers `find_text`, `click_text`, and `wait_for_text` with `active_window_only` scoping and a 64-bit perceptual dHash frame cache; `screenshot(som=true)` overlays numbered AT-SPI + OCR marks for `click_mark`; and `DCU_GROUNDING_BACKEND` (`omniparser` | `uitars`) + `DCU_GROUNDING_URL` enable pluggable icon grounding.
+- **📐 Normalized Coordinates & Action Screenshot Return**: Coordinate tools support `coordinate_space="normalized"` (`0–1000` mapped to host or isolated display dimensions), and action tools support `return_screenshot=true` for lightweight JPEG feedback.
 - **🛡️ Non-Disruptive Mode (Zero-Hijack)**:
   - **AT-SPI Direct Semantic Input & Actions**: Directly inject text via `set_accessibility_text` or trigger semantic button clicks via `perform_accessibility_action` over D-Bus **without moving the physical mouse cursor or stealing active keyboard focus**.
   - **Cursor Guard**: Mouse clicks and drags accept `restore_cursor: true`, instantly snapping the physical mouse cursor back to where the user had it within milliseconds.
   - **Focus Guard**: Keyboard input and typing accept `restore_focus: true`, returning active window focus back to the user's active application after typing.
-  - **Isolated Session Management**: Built-in `launch_isolated_app`, `list_isolated_apps`, and `stop_isolated_app` allow running background agent workflows in isolated environments without disturbing the primary desktop.
+  - **Headless Virtual Desktop & `bwrap` Sandbox**: Built-in `create_isolated_desktop`, `list_isolated_desktops`, `stop_isolated_desktop` (supporting Headless Treeland, `labwc`, `sway`, `weston`), and `launch_isolated_app(sandbox=True)` provide end-to-end `desktop_id` / `socket_path` isolation without disturbing the primary desktop.
+- **🔒 HITL Safety Guard & Audit Trail**: Configurable `DCU_HITL_MODE` (`off` / `confirm` / `strict`) gates high-risk actions (`needs_user_confirmation=true`, re-invokable with `confirmed=true`), paired with `DCU_AUDIT_LOG` JSONL recording and `DCU_AUDIT_KEYFRAMES=1` keyframe snapshots.
+- **🔌 `trycua/cua` Compatible Adapter**: Zero-dependency `DeepinCuaInterface` / `DeepinCuaComputer` (see [docs/CUA_ADAPTER.md](docs/CUA_ADAPTER.md)) supporting both the primary desktop and isolated virtual desktops.
 - **⌨️ Persistent Wayland Virtual Keyboard & Native Clipboard**: Pure-Python persistent `zwp_virtual_keyboard_manager_v1` (zero-fork with Shift warmup) and `ext_data_control_manager_v1` clipboard (sub-ms UTF-8 paste & restore), plus `treeland_keyboard_state_notify_v1` Caps/Num Lock detection and `wtype`/`wl-copy` fallbacks.
 - **🖱️ Precision Mouse & Pointer Control**: Supports `/dev/uinput` absolute direct pointer mapping to desktop logical resolution, with fallbacks to `ydotool` and XWayland `xdotool`.
 - **♿ AT-SPI Accessibility Tree**: Direct Python AT-SPI 2.0 integration to inspect running application widget hierarchies, retrieve UI element bounds, active focused window (`get_active_window`), and trigger semantic UI actions.
 - **🩺 Built-in Doctor Diagnostics**: CLI and MCP tool to report environment readiness across OS version, Treeland compositor status, Wayland protocols, input permissions, and accessibility bus.
-- **📦 Bundled Zero-Dependency Helpers**: Comes with self-contained, pre-tested Wayland helper binaries (`grim`, `wlrctl`, `wtype`) in `bin/`—works out of the box without requiring `sudo apt install`.
+- **📦 Pure-Python Multi-Arch Packaging (`x86_64` / `arm64` / `loongarch64`)**: Powered by native Python Wayland protocol bindings with zero bundled platform ELF binaries (`py3-none-any`); optional distro CLI fallbacks (`grim`, `wl-clipboard`) can be installed via `apt`.
 
 ---
 
@@ -88,7 +91,10 @@ Screenshot   Windowing       Input Engine       AT-SPI Tree
 | `wait` | Wait for specified milliseconds (optionally returning a screenshot). |
 | `set_accessibility_text` | **[Non-Disruptive]** Set text directly via AT-SPI without stealing focus or moving cursor. |
 | `perform_accessibility_action`| **[Non-Disruptive]** Trigger semantic action (click, toggle) via AT-SPI without moving mouse. |
-| `launch_isolated_app` | Launch application in an isolated environment without desktop interaction conflicts. |
+| `create_isolated_desktop` | Start an isolated Headless Wayland virtual desktop (`treeland`, `labwc`, `sway`, `weston`). |
+| `list_isolated_desktops` | List active isolated virtual desktops with their `desktop_id` and `socket_path`. |
+| `stop_isolated_desktop` | Stop and clean up an isolated virtual desktop session. |
+| `launch_isolated_app` | Launch an application in an isolated environment or virtual desktop (with optional `bwrap` sandbox). |
 | `list_isolated_apps` | List running isolated applications. |
 | `stop_isolated_app` | Terminate an isolated application by PID. |
 | `get_cursor_position`| Retrieve current cursor coordinate. |
@@ -133,6 +139,18 @@ Add to your `claude_desktop_config.json`, Codex, or Antigravity MCP settings:
     }
   }
 }
+```
+
+---
+
+## HITL Safety Guard & Audit Log
+
+Enable human-in-the-loop confirmation for high-risk actions and JSONL + keyframe audit logging via environment variables:
+
+```bash
+export DCU_HITL_MODE=confirm          # off (default) | confirm (destructive hotkeys/commands/payment keywords) | strict (also gates closing windows & stopping isolated sessions)
+export DCU_AUDIT_LOG=/tmp/dcu-audit.jsonl
+export DCU_AUDIT_KEYFRAMES=1          # Optional: save returned screenshot keyframes under keyframes/
 ```
 
 ---

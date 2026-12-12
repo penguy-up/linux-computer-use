@@ -1,5 +1,16 @@
-"""Vision grounding helpers: local RapidOCR and Set-of-Mark (SoM) annotation."""
+"""Vision grounding helpers: local RapidOCR, Set-of-Mark (SoM), and pluggable Grounding."""
 
+from .grounding import (
+    OmniParserGrounder,
+    UITarsGrounder,
+    VisualGrounder,
+    clear_grounder,
+    get_grounder,
+    is_grounding_available,
+    locate_element_on_screen,
+    parse_grounding_response,
+    register_grounder,
+)
 from .ocr import (
     clear_ocr_cache,
     click_text,
@@ -30,4 +41,13 @@ __all__ = [
     "annotate_som_image",
     "get_last_som_marks",
     "get_som_mark",
+    "VisualGrounder",
+    "OmniParserGrounder",
+    "UITarsGrounder",
+    "parse_grounding_response",
+    "register_grounder",
+    "get_grounder",
+    "clear_grounder",
+    "is_grounding_available",
+    "locate_element_on_screen",
 ]
