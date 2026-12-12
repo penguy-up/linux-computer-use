@@ -43,7 +43,7 @@ from .safety import HITL_CONFIRMABLE_TOOLS, AuditLogger, evaluate_action_risk
 from .screenshot import capture_screenshot, get_screen_size, map_image_to_logical
 from .tool_handlers import TOOL_HANDLERS
 from .tool_schemas import TOOL_GROUPS, TOOLS_DEFINITIONS, get_enabled_tools
-from .vision import click_text, find_text_on_screen, get_som_mark, wait_for_text
+from .vision import click_element, click_text, find_text_on_screen, get_som_mark, locate_element_on_screen, wait_for_text
 from .wayland.input_state import get_keyboard_lock_state
 from .wayland.outputs import get_desktop_geometry
 from .wayland.workspaces import (

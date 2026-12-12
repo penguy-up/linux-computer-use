@@ -69,8 +69,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                 },
                 "som_sources": {
                     "type": "string",
-                    "enum": ["auto", "both", "atspi", "ocr"],
-                    "description": "Which sources to include when `som=true` ('auto' skips OCR when AT-SPI already finds sufficient controls; default: 'auto').",
+                    "enum": ["auto", "both", "all", "atspi", "ocr", "grounding"],
+                    "description": "Which sources to include when `som=true` ('auto' skips OCR when AT-SPI already finds sufficient controls; 'all' includes AT-SPI, OCR, and pluggable visual grounding; default: 'auto').",
                 },
                 "desktop_id": {
                     "type": "string",
@@ -805,6 +805,62 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "locate_element",
+        "description": "Locate a UI element or icon by natural-language description using the configured pluggable VisualGrounder (OmniParser v2 / UI-TARS).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Natural-language or icon description to locate (e.g. 'settings gear', 'search icon')."},
+                "window": {"type": "string", "description": "Optional window app_id, title substring, or identifier."},
+                "active_window_only": {"type": "boolean", "description": "If true and `window` is omitted, restrict grounding to the currently active window only (default: false)."},
+                "crop_rect": {
+                    "type": "object",
+                    "properties": {
+                        "x": {"type": "integer"},
+                        "y": {"type": "integer"},
+                        "width": {"type": "integer"},
+                        "height": {"type": "integer"},
+                    },
+                    "required": ["x", "y", "width", "height"],
+                },
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "click_element",
+        "description": "Locate a UI element or icon via the configured pluggable VisualGrounder (OmniParser v2 / UI-TARS) and click its center.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Natural-language or icon description to locate and click."},
+                "button": {"type": "string", "enum": ["left", "right", "middle"], "description": "Mouse button (default: 'left')."},
+                "count": {"type": "integer", "description": "Click count (default: 1)."},
+                "occurrence": {"type": "integer", "description": "0-based match index to click (default: 0)."},
+                "window": {"type": "string", "description": "Optional window app_id, title substring, or identifier."},
+                "active_window_only": {"type": "boolean", "description": "If true and `window` is omitted, restrict grounding to the currently active window only (default: false)."},
+                "crop_rect": {
+                    "type": "object",
+                    "properties": {
+                        "x": {"type": "integer"},
+                        "y": {"type": "integer"},
+                        "width": {"type": "integer"},
+                        "height": {"type": "integer"},
+                    },
+                    "required": ["x", "y", "width", "height"],
+                },
+                "restore_cursor": {"type": "boolean", "description": "Restore cursor after click (default: false)."},
+                "wait_ms": {"type": "integer", "description": "Optional delay in ms after clicking."},
+                "return_screenshot": {"type": "boolean", "description": "If true, attach a fresh screenshot after clicking."},
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
+            },
+            "required": ["query"],
+        },
+    },
+    {
         "name": "doctor",
         "description": "Run Deepin V25 Wayland (Treeland) integration health diagnostics.",
         "inputSchema": {
@@ -816,9 +872,14 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
 
 for _tool in TOOLS_DEFINITIONS:
     if _tool["name"] in HITL_CONFIRMABLE_TOOLS:
-        _tool["inputSchema"].setdefault("properties", {})["confirmed"] = {
+        _props = _tool["inputSchema"].setdefault("properties", {})
+        _props["confirmed"] = {
             "type": "boolean",
             "description": "Set to true only after explicit user confirmation when HITL guard returns needs_user_confirmation=true.",
+        }
+        _props["confirmation_token"] = {
+            "type": "string",
+            "description": "One-time server-issued confirmation token returned when HITL guard sets needs_user_confirmation=true.",
         }
 
 TOOL_GROUPS: Dict[str, Tuple[str, ...]] = {
@@ -848,7 +909,7 @@ TOOL_GROUPS: Dict[str, Tuple[str, ...]] = {
         "switch_workspace",
         "compositor_action",
     ),
-    "vision": ("find_text", "click_text", "wait_for_text", "click_mark"),
+    "vision": ("find_text", "click_text", "wait_for_text", "click_mark", "locate_element", "click_element"),
     "atspi": (
         "list_accessible_apps",
         "get_accessibility_tree",

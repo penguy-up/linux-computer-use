@@ -3,7 +3,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Deepin](https://img.shields.io/badge/Deepin%20OS-V25.3.0%20Wayland-0078d7.svg)](https://www.deepin.org/)
 [![Compositor](https://img.shields.io/badge/Compositor-Treeland%20(wlroots)-success.svg)](https://github.com/linuxdeepin/treeland)
-[![Version](https://img.shields.io/badge/version-v1.3.0-green.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-v1.4.0-green.svg)](pyproject.toml)
 
 简体中文 | [English](README.en.md)
 
@@ -62,6 +62,8 @@
 | `click_text` | 基于本地 RapidOCR 定位文字并点击中心坐标。 |
 | `wait_for_text` | 轮询等待目标文字出现在屏幕或指定窗口中。 |
 | `click_mark` | 点击最近一次 `screenshot(som=true)` 返回的编号元素 `mark_id`。 |
+| `locate_element` | 通过可插拔视觉 Grounding（OmniParser v2 / UI-TARS）按自然语言或图标描述定位控件坐标。 |
+| `click_element` | 通过可插拔视觉 Grounding 定位图标或控件并点击中心坐标。 |
 | `wait` | 等待指定毫秒数（可选附带截图）。 |
 | `set_accessibility_text` | **【零扰民】** 直接通过 AT-SPI 向控件注入文本，**不移动光标、不切走焦点**。 |
 | `perform_accessibility_action` | **【零扰民】** 直接通过 AT-SPI 触发控件语义动作（点击、展开等），**无需鼠标光标参与**。 |
@@ -115,14 +117,22 @@ python3 -m deepin_computer_use --screenshot test.png
 
 ---
 
-## HITL 安全护栏与审计日志
+## HITL 安全护栏、审计日志与可选配置
 
-可通过环境变量启用敏感操作人工确认（Human-in-the-Loop）与全链路审计回放：
+可通过环境变量启用敏感操作人工确认（Human-in-the-Loop）、全链路审计回放、可插拔视觉 Grounding 与工具分组裁剪：
 
 ```bash
 export DCU_HITL_MODE=confirm          # off (默认) | confirm (高危快捷键/破坏性命令/支付删除关键词) | strict (额外拦截关闭窗口与停止隔离会话)
+export DCU_HITL_REQUIRE_TOKEN=1       # 可选：强制要求服务端签发的一次性 confirmation_token（防注入）
 export DCU_AUDIT_LOG=/tmp/dcu-audit.jsonl
 export DCU_AUDIT_KEYFRAMES=1          # 可选：保存每次含截图工具返回的关键帧图像至 keyframes/
+export DCU_AUDIT_REDACT_TEXT=1        # 可选：对 type_text / set_accessibility_text 的文本内容脱敏
+export DCU_GROUNDING_BACKEND=uitars   # 可选：omniparser | uitars
+export DCU_GROUNDING_URL=http://127.0.0.1:8001/v1/chat/completions
+export DCU_TOOL_GROUPS=capture,input,windowing,vision  # 可选：按分组裁剪暴露给 MCP 客户端的工具集
+
+# 一键导出审计日志与关键帧为单文件 HTML 回放报告
+python3 -m deepin_computer_use --export-audit /tmp/dcu-audit.jsonl --output /tmp/replay.html
 ```
 
 ---

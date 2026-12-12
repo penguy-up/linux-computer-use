@@ -57,6 +57,15 @@ def doctor_report() -> Dict[str, Any]:
 
     env = wayland_env()
 
+    protos: Dict[str, int] = {}
+    proto_probe_error: str | None = None
+    try:
+        from .wayland.client import probe_protocols
+
+        protos = probe_protocols()
+    except Exception as p_exc:
+        proto_probe_error = str(p_exc)
+
     # 3. Screencopy / Grim
     grim_ok = False
     grim_detail = "grim not found"
@@ -69,10 +78,19 @@ def doctor_report() -> Dict[str, Any]:
         except Exception as e:
             grim_detail = f"Error: {e}"
 
+    has_native_cap = "ext_image_copy_capture_manager_v1" in protos
+    if grim_ok:
+        cap_status, cap_detail = "PASS", grim_detail
+    elif has_native_cap:
+        cap_status = "PASS"
+        cap_detail = "Native ext_image_copy_capture_v1 ready (optional grim fallback not installed)"
+    else:
+        cap_status, cap_detail = "FAIL", grim_detail
+
     checks.append({
         "component": "Screenshot (zwlr_screencopy)",
-        "status": "PASS" if grim_ok else "FAIL",
-        "detail": grim_detail,
+        "status": cap_status,
+        "detail": cap_detail,
     })
 
     # 4. Window Management (wlrctl)
@@ -88,10 +106,21 @@ def doctor_report() -> Dict[str, Any]:
         except Exception as e:
             wlrctl_detail = f"Error: {e}"
 
+    has_native_tl = ("treeland_foreign_toplevel_manager_v3" in protos) or (
+        "zwlr_foreign_toplevel_manager_v1" in protos
+    )
+    if wlrctl_ok:
+        tl_status, tl_detail = "PASS", wlrctl_detail
+    elif has_native_tl:
+        tl_status = "PASS"
+        tl_detail = "Native Wayland toplevel protocol ready (optional wlrctl fallback not installed)"
+    else:
+        tl_status, tl_detail = "FAIL", wlrctl_detail
+
     checks.append({
         "component": "Window Management (zwlr_foreign_toplevel)",
-        "status": "PASS" if wlrctl_ok else "FAIL",
-        "detail": wlrctl_detail,
+        "status": tl_status,
+        "detail": tl_detail,
     })
 
     # 5. Virtual Keyboard (wtype)
@@ -106,10 +135,19 @@ def doctor_report() -> Dict[str, Any]:
         except Exception as e:
             wtype_detail = f"Error: {e}"
 
+    has_native_vk = "zwp_virtual_keyboard_manager_v1" in protos
+    if wtype_ok:
+        vk_status, vk_detail = "PASS", wtype_detail
+    elif has_native_vk:
+        vk_status = "PASS"
+        vk_detail = "Native zwp_virtual_keyboard_v1 ready (optional wtype fallback not installed)"
+    else:
+        vk_status, vk_detail = "FAIL", wtype_detail
+
     checks.append({
         "component": "Keyboard Input (zwp_virtual_keyboard)",
-        "status": "PASS" if wtype_ok else "FAIL",
-        "detail": wtype_detail,
+        "status": vk_status,
+        "detail": vk_detail,
     })
 
     # 6. Pointer / UInput
@@ -165,11 +203,11 @@ def doctor_report() -> Dict[str, Any]:
 
     # 8. Native Treeland / Wayland Protocols
     try:
+        if proto_probe_error is not None:
+            raise RuntimeError(proto_probe_error)
         from .wayland.capture import is_dmabuf_capture_available, is_window_copy_capture_safe
-        from .wayland.client import probe_protocols
         from .wayland.outputs import get_displays
 
-        protos = probe_protocols()
         has_copy = "ext_image_copy_capture_manager_v1" in protos
         has_dmabuf_proto = "zwp_linux_dmabuf_v1" in protos
         has_tl_v3 = "treeland_foreign_toplevel_manager_v3" in protos
@@ -332,6 +370,23 @@ def doctor_report() -> Dict[str, Any]:
             "detail": f"Check failed: {iso_exc}",
         })
 
+    # 10. Pluggable Visual Grounding (OmniParser v2 / UI-TARS)
+    try:
+        from .vision.grounding import is_grounding_available
+
+        g_ok, g_detail = is_grounding_available()
+        checks.append({
+            "component": "Pluggable Visual Grounding (OmniParser / UI-TARS)",
+            "status": "PASS" if g_ok else "INFO",
+            "detail": g_detail if g_ok else f"Optional — {g_detail}",
+        })
+    except Exception as g_exc:
+        checks.append({
+            "component": "Pluggable Visual Grounding (OmniParser / UI-TARS)",
+            "status": "INFO",
+            "detail": f"Optional — probe failed: {g_exc}",
+        })
+
     # Overall Status
     failures = [c for c in checks if c["status"] == "FAIL"]
     warnings = [c for c in checks if c["status"] == "WARN"]
@@ -367,7 +422,11 @@ def format_doctor_report(report: Dict[str, Any]) -> str:
         "| :--- | :---: | :--- |",
     ]
     for c in report["checks"]:
-        icon = "✅ PASS" if c["status"] == "PASS" else ("⚠️ WARN" if c["status"] == "WARN" else "❌ FAIL")
+        icon = (
+            "✅ PASS" if c["status"] == "PASS"
+            else ("ℹ️ INFO" if c["status"] == "INFO"
+            else ("⚠️ WARN" if c["status"] == "WARN" else "❌ FAIL"))
+        )
         rec = f" <br>*Note: {c['recommendation']}*" if "recommendation" in c else ""
         lines.append(f"| {c['component']} | {icon} | {c['detail']}{rec} |")
 

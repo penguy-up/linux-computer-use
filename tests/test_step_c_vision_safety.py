@@ -370,3 +370,62 @@ def test_mcp_server_return_screenshot_saves_jpg_keyframe(monkeypatch, tmp_path):
     assert len(entries) == 1
     assert entries[0]["keyframe_path"].endswith("00001_mouse_click.jpg")
     assert (tmp_path / "keyframes" / "00001_mouse_click.jpg").exists()
+
+
+def test_hitl_one_time_confirmation_token_and_strict_require_token(monkeypatch):
+    from deepin_computer_use.safety import clear_confirmation_tokens
+
+    clear_confirmation_tokens()
+    monkeypatch.setenv("DCU_HITL_REQUIRE_TOKEN", "1")
+
+    r1 = evaluate_action_risk("press_key", {"key_combo": "Alt+F4"}, mode="confirm")
+    assert r1["needs_user_confirmation"] is True
+    token = r1["confirmation_token"]
+    assert isinstance(token, str) and len(token) > 10
+
+    # Bare confirmed=True is rejected when DCU_HITL_REQUIRE_TOKEN=1
+    r_bare = evaluate_action_risk("press_key", {"key_combo": "Alt+F4", "confirmed": True}, mode="confirm")
+    assert r_bare["needs_user_confirmation"] is True
+
+    # Token bound to different args is rejected
+    r_mismatch = evaluate_action_risk("press_key", {"key_combo": "Super+L", "confirmation_token": token}, mode="confirm")
+    assert r_mismatch["needs_user_confirmation"] is True
+
+    # Token with matching args succeeds once
+    r_ok = evaluate_action_risk("press_key", {"key_combo": "Alt+F4", "confirmation_token": token}, mode="confirm")
+    assert r_ok["needs_user_confirmation"] is False
+
+    # Replaying the same one-time token is rejected
+    r_replay = evaluate_action_risk("press_key", {"key_combo": "Alt+F4", "confirmation_token": token}, mode="confirm")
+    assert r_replay["needs_user_confirmation"] is True
+
+
+def test_audit_logger_redact_text_env(monkeypatch, tmp_path):
+    log_file = tmp_path / "audit.jsonl"
+    monkeypatch.setenv("DCU_AUDIT_LOG", str(log_file))
+    monkeypatch.setenv("DCU_AUDIT_REDACT_TEXT", "1")
+
+    logger = AuditLogger()
+    e1 = logger.record("type_text", {"text": "my-secret-password", "method": "auto"})
+    e2 = logger.record("set_accessibility_text", {"app_name": "app", "element": "pw", "text": "123456"})
+    assert e1["args"]["text"] == "***REDACTED_TEXT(len=18)***"
+    assert e2["args"]["text"] == "***REDACTED_TEXT(len=6)***"
+
+
+def test_export_audit_html_with_embedded_keyframes_and_escaping(tmp_path):
+    from deepin_computer_use.safety import export_audit_html
+
+    log_file = tmp_path / "audit.jsonl"
+    logger = AuditLogger(log_path=str(log_file), save_keyframes=True)
+    jpeg_b64 = base64.b64encode(b"\xff\xd8\xff\xe0").decode("ascii")
+    logger.record("screenshot", {}, duration_ms=12.5, result_summary="ok", image_b64=jpeg_b64, image_mime="image/jpeg")
+    logger.record("type_text", {"text": "<script>alert(1)</script>"}, is_error=True, duration_ms=3.0, result_summary="<b>err</b>")
+
+    out_html = export_audit_html(str(log_file))
+    assert out_html == f"{log_file}.html"
+    content = (tmp_path / "audit.jsonl.html").read_text(encoding="utf-8")
+    assert "data:image/jpeg;base64," in content
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in content
+    assert "<script>alert(1)</script>" not in content
+    assert "Events: <strong>2</strong>" in content
+    assert "Errors: <strong>1</strong>" in content

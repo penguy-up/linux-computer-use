@@ -500,9 +500,10 @@ def capture_screenshot(
             marks = collect_som_marks(
                 img,
                 som_mapping,
-                include_atspi=(src_mode in ("auto", "both", "atspi")),
-                include_ocr=(src_mode in ("auto", "both", "ocr")),
+                include_atspi=(src_mode in ("auto", "both", "all", "atspi")),
+                include_ocr=(src_mode in ("auto", "both", "all", "ocr")),
                 auto_ocr_threshold=8 if src_mode == "auto" else None,
+                include_grounding=(src_mode in ("all", "grounding")),
             )
             img = annotate_som_image(img, marks)
             extra_meta["som_marks"] = [

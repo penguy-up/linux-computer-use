@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import html
 import json
 import os
 import re
+import secrets
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 _HIGH_RISK_KEY_COMBOS = {
     "alt+f4",
@@ -49,6 +52,7 @@ HITL_CONFIRMABLE_TOOLS = (
     "set_accessibility_text",
     "launch_isolated_app",
     "click_text",
+    "click_element",
     "close_window",
     "stop_isolated_app",
     "stop_isolated_desktop",
@@ -70,13 +74,76 @@ def _normalize_combo(combo: str) -> str:
     return "+".join(parts)
 
 
-def _confirm_response(tool_name: str, reason: str) -> Dict[str, Any]:
+class _ConfirmationTokenStore:
+    """Thread-safe one-time confirmation token store bound to tool name + args fingerprint."""
+
+    def __init__(self, ttl_s: float = 300.0):
+        self._ttl_s = ttl_s
+        self._lock = threading.Lock()
+        self._tokens: Dict[str, Tuple[str, float]] = {}
+
+    @staticmethod
+    def _fingerprint(tool_name: str, args: Dict[str, Any]) -> str:
+        clean_args = {
+            k: v for k, v in (args or {}).items()
+            if k not in ("confirmed", "confirmation_token")
+        }
+        payload = json.dumps({"tool": tool_name, "args": clean_args}, sort_keys=True, ensure_ascii=False, default=str)
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _prune_locked(self, now: float) -> None:
+        expired = [tok for tok, (_fp, exp) in self._tokens.items() if exp <= now]
+        for tok in expired:
+            self._tokens.pop(tok, None)
+
+    def issue(self, tool_name: str, args: Dict[str, Any]) -> str:
+        now = time.monotonic()
+        fp = self._fingerprint(tool_name, args)
+        token = secrets.token_urlsafe(16)
+        with self._lock:
+            self._prune_locked(now)
+            self._tokens[token] = (fp, now + self._ttl_s)
+        return token
+
+    def consume(self, token: str, tool_name: str, args: Dict[str, Any]) -> bool:
+        now = time.monotonic()
+        fp = self._fingerprint(tool_name, args)
+        with self._lock:
+            self._prune_locked(now)
+            rec = self._tokens.get(token)
+            if rec is None:
+                return False
+            expected_fp, exp = rec
+            if exp <= now or expected_fp != fp:
+                return False
+            self._tokens.pop(token, None)
+            return True
+
+    def clear(self) -> None:
+        with self._lock:
+            self._tokens.clear()
+
+
+_token_store = _ConfirmationTokenStore()
+
+
+def clear_confirmation_tokens() -> None:
+    """Clear all pending one-time HITL confirmation tokens."""
+    _token_store.clear()
+
+
+def _confirm_response(tool_name: str, reason: str, args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    token = _token_store.issue(tool_name, args or {})
     return {
         "needs_user_confirmation": True,
         "risk_level": "high",
         "tool": tool_name,
         "reason": reason,
-        "suggested_action": "Ask the user for confirmation, then re-invoke with confirmed=true.",
+        "confirmation_token": token,
+        "suggested_action": (
+            "Ask the user for confirmation, then re-invoke with confirmation_token "
+            "(or confirmed=true when DCU_HITL_REQUIRE_TOKEN is not 1)."
+        ),
     }
 
 
@@ -90,45 +157,59 @@ def evaluate_action_risk(
     if effective_mode not in ("confirm", "strict"):
         return {"needs_user_confirmation": False}
 
+    tok = args.get("confirmation_token")
+    if tok:
+        if _token_store.consume(str(tok), tool_name, args):
+            return {"needs_user_confirmation": False}
+        return _confirm_response(tool_name, "Invalid, expired, or already-used confirmation_token", args)
+
     if bool(args.get("confirmed", False)):
+        if os.environ.get("DCU_HITL_REQUIRE_TOKEN", "") == "1":
+            return _confirm_response(
+                tool_name,
+                "DCU_HITL_REQUIRE_TOKEN=1 requires a server-issued confirmation_token",
+                args,
+            )
         return {"needs_user_confirmation": False}
 
     if tool_name == "press_key":
         norm = _normalize_combo(args.get("key_combo", ""))
         if norm in _HIGH_RISK_KEY_COMBOS:
-            return _confirm_response(tool_name, f"High-risk key combination: {norm}")
+            return _confirm_response(tool_name, f"High-risk key combination: {norm}", args)
 
     elif tool_name in ("type_text", "set_accessibility_text"):
         text = str(args.get("text", ""))
         m = _DESTRUCTIVE_SHELL_RE.search(text)
         if m:
-            return _confirm_response(tool_name, f"Destructive/privileged text pattern detected: '{m.group(0)}'")
+            return _confirm_response(tool_name, f"Destructive/privileged text pattern detected: '{m.group(0)}'", args)
 
     elif tool_name == "launch_isolated_app":
         cmd = str(args.get("command", ""))
         m = _DESTRUCTIVE_SHELL_RE.search(cmd)
         if m:
-            return _confirm_response(tool_name, f"Destructive/privileged command pattern detected: '{m.group(0)}'")
+            return _confirm_response(tool_name, f"Destructive/privileged command pattern detected: '{m.group(0)}'", args)
 
-    elif tool_name == "click_text":
+    elif tool_name in ("click_text", "click_element"):
         query = str(args.get("query", ""))
         q_low = query.lower()
         for kw in _HIGH_RISK_CLICK_KEYWORDS:
             if kw in q_low:
-                return _confirm_response(tool_name, f"High-risk UI target keyword '{kw}' in query '{query}'")
+                return _confirm_response(tool_name, f"High-risk UI target keyword '{kw}' in query '{query}'", args)
 
     if effective_mode == "strict" and tool_name in _STRICT_ONLY_TOOLS:
-        return _confirm_response(tool_name, f"Strict HITL mode requires confirmation for '{tool_name}'")
+        return _confirm_response(tool_name, f"Strict HITL mode requires confirmation for '{tool_name}'", args)
 
     return {"needs_user_confirmation": False}
 
 
-def _redact_args(args: Dict[str, Any]) -> Dict[str, Any]:
+def _redact_args(args: Dict[str, Any], tool_name: str = "", redact_text: bool = False) -> Dict[str, Any]:
     redacted: Dict[str, Any] = {}
     for k, v in args.items():
         k_low = str(k).lower()
         if any(s in k_low for s in _SENSITIVE_ARG_KEYS):
             redacted[k] = "***REDACTED***"
+        elif redact_text and tool_name in ("type_text", "set_accessibility_text") and k_low == "text":
+            redacted[k] = f"***REDACTED_TEXT(len={len(str(v))})***"
         else:
             redacted[k] = v
     return redacted
@@ -157,9 +238,11 @@ class AuditLogger:
         self,
         log_path: Optional[str] = None,
         save_keyframes: Optional[bool] = None,
+        redact_text: Optional[bool] = None,
     ):
         self._explicit_log_path = log_path
         self._explicit_keyframes = save_keyframes
+        self._explicit_redact_text = redact_text
         self._lock = threading.Lock()
         self._seq = 0
 
@@ -171,6 +254,11 @@ class AuditLogger:
         if self._explicit_keyframes is not None:
             return bool(self._explicit_keyframes)
         return os.environ.get("DCU_AUDIT_KEYFRAMES", "") == "1"
+
+    def _resolve_redact_text(self) -> bool:
+        if self._explicit_redact_text is not None:
+            return bool(self._explicit_redact_text)
+        return os.environ.get("DCU_AUDIT_REDACT_TEXT", "") == "1"
 
     def record(
         self,
@@ -210,7 +298,7 @@ class AuditLogger:
                 "seq": seq,
                 "timestamp": round(time.time(), 3),
                 "tool": tool_name,
-                "args": _redact_args(args),
+                "args": _redact_args(args, tool_name=tool_name, redact_text=self._resolve_redact_text()),
                 "is_error": bool(is_error),
                 "needs_confirmation": bool(needs_confirmation),
                 "duration_ms": round(float(duration_ms), 2),
@@ -238,3 +326,103 @@ def load_audit_log(log_path: str) -> List[Dict[str, Any]]:
             if s:
                 entries.append(json.loads(s))
     return entries
+
+
+def _mime_for_path(path: str) -> str:
+    low = path.lower()
+    if low.endswith(".jpg") or low.endswith(".jpeg"):
+        return "image/jpeg"
+    if low.endswith(".webp"):
+        return "image/webp"
+    return "image/png"
+
+
+def export_audit_html(
+    log_path: str,
+    output_html: Optional[str] = None,
+    embed_images: bool = True,
+) -> str:
+    """Export a JSONL audit log (and optional keyframes) to a self-contained HTML replay report."""
+    entries = load_audit_log(log_path)
+    out_path = output_html or f"{log_path}.html"
+
+    total = len(entries)
+    errors = sum(1 for e in entries if e.get("is_error"))
+    confirms = sum(1 for e in entries if e.get("needs_confirmation"))
+    total_ms = round(sum(float(e.get("duration_ms", 0.0)) for e in entries), 2)
+
+    cards: List[str] = []
+    for e in entries:
+        seq = html.escape(str(e.get("seq", "")))
+        tool = html.escape(str(e.get("tool", "")))
+        ts = html.escape(str(e.get("timestamp", "")))
+        dur = html.escape(str(e.get("duration_ms", 0.0)))
+        args_json = html.escape(json.dumps(e.get("args", {}), ensure_ascii=False, indent=2))
+        summary = html.escape(str(e.get("result_summary", "")))
+
+        if e.get("is_error"):
+            badge_cls, badge_txt = "badge-err", "ERROR"
+        elif e.get("needs_confirmation"):
+            badge_cls, badge_txt = "badge-hitl", "HITL"
+        else:
+            badge_cls, badge_txt = "badge-ok", "OK"
+
+        img_html = ""
+        kf_path = e.get("keyframe_path")
+        if kf_path and os.path.exists(str(kf_path)):
+            kf_str = str(kf_path)
+            if embed_images:
+                with open(kf_str, "rb") as kf:
+                    b64 = base64.b64encode(kf.read()).decode("ascii")
+                mime = _mime_for_path(kf_str)
+                src = f"data:{mime};base64,{b64}"
+            else:
+                src = html.escape(os.path.relpath(kf_str, os.path.dirname(os.path.abspath(out_path))))
+            img_html = f'<div class="kf"><img src="{src}" alt="Keyframe #{seq}"/></div>'
+
+        cards.append(
+            f'<div class="card">'
+            f'<div class="hdr"><span class="seq">#{seq}</span> '
+            f'<span class="tool">{tool}</span> '
+            f'<span class="badge {badge_cls}">{badge_txt}</span> '
+            f'<span class="meta">ts={ts} | {dur} ms</span></div>'
+            f'<pre class="args">{args_json}</pre>'
+            + (f'<div class="summary">{summary}</div>' if summary else "")
+            + img_html
+            + "</div>"
+        )
+
+    doc = (
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"/>\n"
+        f"<title>DCU Audit Replay — {html.escape(os.path.basename(log_path))}</title>\n"
+        "<style>"
+        "body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;margin:24px;}"
+        ".stats{display:flex;gap:16px;margin-bottom:20px;flex-wrap:wrap;}"
+        ".stat{background:#1e293b;padding:10px 16px;border-radius:8px;font-size:14px;}"
+        ".card{background:#1e293b;border:1px solid #334155;border-radius:10px;padding:14px;margin-bottom:14px;}"
+        ".hdr{display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap;}"
+        ".seq{color:#94a3b8;font-weight:600;}.tool{font-weight:700;color:#38bdf8;}"
+        ".badge{padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;}"
+        ".badge-ok{background:#065f46;color:#6ee7b7;}.badge-hitl{background:#78350f;color:#fcd34d;}"
+        ".badge-err{background:#7f1d1d;color:#fca5a5;}.meta{color:#94a3b8;font-size:12px;margin-left:auto;}"
+        ".args{background:#0f172a;padding:10px;border-radius:6px;overflow-x:auto;font-size:12px;}"
+        ".summary{margin-top:8px;font-size:13px;color:#cbd5e1;white-space:pre-wrap;}"
+        ".kf img{margin-top:10px;max-width:100%;border-radius:6px;border:1px solid #475569;}"
+        "</style>\n</head>\n<body>\n"
+        f"<h1>Deepin Computer Use Audit Replay</h1>\n"
+        f'<div class="stats">'
+        f'<div class="stat">Events: <strong>{total}</strong></div>'
+        f'<div class="stat">HITL Gates: <strong>{confirms}</strong></div>'
+        f'<div class="stat">Errors: <strong>{errors}</strong></div>'
+        f'<div class="stat">Total Duration: <strong>{total_ms} ms</strong></div>'
+        f"</div>\n"
+        + "\n".join(cards)
+        + "\n</body>\n</html>\n"
+    )
+
+    parent = os.path.dirname(os.path.abspath(out_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write(doc)
+    return out_path

@@ -8,6 +8,7 @@ import json
 import sys
 
 from .diagnostics import doctor_report, format_doctor_report
+from .safety import export_audit_html
 from .screenshot import capture_screenshot
 from .server import run_stdio_server
 from .windowing import list_windows
@@ -31,6 +32,16 @@ def main():
         "--screenshot",
         metavar="OUTPUT_FILE",
         help="Capture desktop screenshot and save to specified file.",
+    )
+    parser.add_argument(
+        "--export-audit",
+        metavar="LOG_FILE",
+        help="Export a JSONL audit log (with optional keyframes) to a self-contained HTML replay report.",
+    )
+    parser.add_argument(
+        "--output",
+        metavar="HTML_FILE",
+        help="Optional output HTML path for --export-audit (default: <LOG_FILE>.html).",
     )
     parser.add_argument(
         "--serve",
@@ -57,6 +68,11 @@ def main():
         with open(args.screenshot, "wb") as f:
             f.write(data)
         print(f"Screenshot saved to {args.screenshot} ({res['width']}x{res['height']} px, {res['bytes']} bytes)")
+        sys.exit(0)
+
+    if args.export_audit:
+        out_html = export_audit_html(args.export_audit, args.output)
+        print(f"Audit HTML replay saved to {out_html}")
         sys.exit(0)
 
     # Default: run stdio MCP server

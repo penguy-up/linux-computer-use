@@ -5,6 +5,7 @@ from .grounding import (
     UITarsGrounder,
     VisualGrounder,
     clear_grounder,
+    click_element,
     get_grounder,
     is_grounding_available,
     locate_element_on_screen,
@@ -50,4 +51,5 @@ __all__ = [
     "clear_grounder",
     "is_grounding_available",
     "locate_element_on_screen",
+    "click_element",
 ]

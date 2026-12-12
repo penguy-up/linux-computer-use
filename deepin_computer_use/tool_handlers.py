@@ -591,6 +591,45 @@ async def handle_click_mark(server: Any, args: Dict[str, Any], deps: Any) -> Dic
     }
 
 
+async def handle_locate_element(server: Any, args: Dict[str, Any], deps: Any) -> Dict[str, Any]:
+    sock = server._resolve_socket(args)
+    matches = await asyncio.to_thread(
+        deps.locate_element_on_screen,
+        args["query"],
+        args.get("window"),
+        bool(args.get("active_window_only", False)),
+        args.get("crop_rect"),
+        **({"socket_path": sock} if sock else {}),
+    )
+    return {
+        "content": [{"type": "text", "text": json.dumps(matches, ensure_ascii=False, indent=2)}],
+        "isError": False,
+    }
+
+
+async def handle_click_element(server: Any, args: Dict[str, Any], deps: Any) -> Dict[str, Any]:
+    sock = server._resolve_socket(args)
+    res = await asyncio.to_thread(
+        deps.click_element,
+        args["query"],
+        str(args.get("button", "left")),
+        int(args.get("count", 1)),
+        int(args.get("occurrence", 0)),
+        args.get("window"),
+        bool(args.get("active_window_only", False)),
+        args.get("crop_rect"),
+        bool(args.get("restore_cursor", False)),
+        **({"socket_path": sock} if sock else {}),
+    )
+    content = [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}]
+    if res.get("success"):
+        await server._append_wait_and_screenshot(content, args)
+    return {
+        "content": content,
+        "isError": not res.get("success", False),
+    }
+
+
 async def handle_doctor(server: Any, args: Dict[str, Any], deps: Any) -> Dict[str, Any]:
     rep = await asyncio.to_thread(deps.doctor_report)
     md = deps.format_doctor_report(rep)
@@ -640,5 +679,7 @@ TOOL_HANDLERS: Dict[str, ToolHandler] = {
     "click_text": handle_click_text,
     "wait_for_text": handle_wait_for_text,
     "click_mark": handle_click_mark,
+    "locate_element": handle_locate_element,
+    "click_element": handle_click_element,
     "doctor": handle_doctor,
 }

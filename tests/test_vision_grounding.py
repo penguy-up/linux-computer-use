@@ -15,6 +15,7 @@ from deepin_computer_use.vision import (
     VisualGrounder,
     annotate_som_image,
     clear_grounder,
+    click_element,
     collect_som_marks,
     get_grounder,
     is_grounding_available,
@@ -149,6 +150,133 @@ def test_locate_element_on_screen_maps_logical_coords(monkeypatch):
     finally:
         clear_grounder()
 
+
+def test_click_element_success_occurrence_and_not_found(monkeypatch):
+    clicks = []
+    monkeypatch.setattr(
+        "deepin_computer_use.vision.grounding.locate_element_on_screen",
+        lambda q, **kw: (
+            [
+                {"label": "icon1", "center_x": 100, "center_y": 200},
+                {"label": "icon2", "center_x": 300, "center_y": 400},
+            ]
+            if q == "icon"
+            else []
+        ),
+    )
+    monkeypatch.setattr(
+        "deepin_computer_use.input.mouse_click",
+        lambda x, y, button="left", count=1, restore_cursor=False, **kw: clicks.append((x, y, button, count, restore_cursor)) or True,
+    )
+
+    res = click_element("icon", button="right", count=2, occurrence=1, restore_cursor=True)
+    assert res["success"] is True
+    assert res["total_matches"] == 2
+    assert res["matched"]["label"] == "icon2"
+    assert clicks == [(300, 400, "right", 2, True)]
+
+    miss = click_element("missing")
+    assert miss["success"] is False
+    assert miss["matches"] == []
+
+
+def test_screenshot_som_sources_grounding_and_all(monkeypatch):
+    from deepin_computer_use.screenshot import capture_screenshot
+
+    img = Image.new("RGB", (320, 200), "white")
+    monkeypatch.setattr("deepin_computer_use.screenshot.capture_screenshot_raw", lambda **kw: (img, "grim"))
+    monkeypatch.setattr("deepin_computer_use.screenshot.get_screen_size", lambda **kw: (320, 200))
+
+    calls = []
+
+    def fake_collect(image, mapping, **kw):
+        calls.append(kw)
+        return [{"id": 1, "source": "grounding", "label": "Gear", "role": "icon", "x": 10, "y": 10, "width": 20, "height": 20, "logical_center_x": 20, "logical_center_y": 20}]
+
+    monkeypatch.setattr("deepin_computer_use.vision.som.collect_som_marks", fake_collect)
+    monkeypatch.setattr("deepin_computer_use.vision.som.annotate_som_image", lambda im, m: im)
+
+    r1 = capture_screenshot(som=True, som_sources="grounding")
+    assert len(r1["som_marks"]) == 1
+    assert calls[0]["include_grounding"] is True
+    assert calls[0]["include_atspi"] is False
+    assert calls[0]["include_ocr"] is False
+
+    r2 = capture_screenshot(som=True, som_sources="all")
+    assert len(r2["som_marks"]) == 1
+    assert calls[1]["include_grounding"] is True
+    assert calls[1]["include_atspi"] is True
+    assert calls[1]["include_ocr"] is True
+
+
+def test_mcp_locate_and_click_element_with_hitl(monkeypatch):
+    import asyncio
+    from deepin_computer_use.server import MCPServer
+
+    monkeypatch.setenv("DCU_HITL_MODE", "confirm")
+    monkeypatch.setattr(
+        "deepin_computer_use.server.locate_element_on_screen",
+        lambda q, *a, **kw: [{"label": q, "center_x": 50, "center_y": 60}],
+    )
+    monkeypatch.setattr(
+        "deepin_computer_use.server.click_element",
+        lambda q, *a, **kw: {"success": True, "matched": {"label": q, "center_x": 50, "center_y": 60}},
+    )
+
+    server = MCPServer()
+    r_loc = asyncio.run(
+        server.handle_request({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "locate_element", "arguments": {"query": "search icon"}},
+        })
+    )
+    assert not r_loc["result"]["isError"]
+    assert json.loads(r_loc["result"]["content"][0]["text"])[0]["center_x"] == 50
+
+    # High-risk query blocked by HITL without confirmed=true
+    r_block = asyncio.run(
+        server.handle_request({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "click_element", "arguments": {"query": "确认支付"}},
+        })
+    )
+    assert json.loads(r_block["result"]["content"][0]["text"])["needs_user_confirmation"] is True
+
+    # Allowed when confirmed=true
+    r_ok = asyncio.run(
+        server.handle_request({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "click_element", "arguments": {"query": "确认支付", "confirmed": True}},
+        })
+    )
+    assert not r_ok["result"]["isError"]
+    assert json.loads(r_ok["result"]["content"][0]["text"])["success"] is True
+
+
+def test_doctor_report_includes_grounding_info_and_pass(monkeypatch):
+    from deepin_computer_use.diagnostics import doctor_report, format_doctor_report
+
+    clear_grounder()
+    monkeypatch.delenv("DCU_GROUNDING_BACKEND", raising=False)
+    monkeypatch.delenv("DCU_GROUNDING_URL", raising=False)
+
+    rep1 = doctor_report()
+    g_check1 = next(c for c in rep1["checks"] if "Pluggable Visual Grounding" in c["component"])
+    assert g_check1["status"] == "INFO"
+    assert "INFO" in format_doctor_report(rep1)
+
+    monkeypatch.setenv("DCU_GROUNDING_BACKEND", "uitars")
+    monkeypatch.setenv("DCU_GROUNDING_URL", "http://127.0.0.1:8001/v1/chat/completions")
+    rep2 = doctor_report()
+    g_check2 = next(c for c in rep2["checks"] if "Pluggable Visual Grounding" in c["component"])
+    assert g_check2["status"] == "PASS"
+
     with pytest.raises(RuntimeError, match="No visual grounder configured"):
         locate_element_on_screen("play")
 
@@ -182,3 +310,130 @@ def test_som_merges_and_annotates_grounding_marks(monkeypatch):
         assert annotated.size == (400, 300)
     finally:
         clear_grounder()
+
+
+def test_click_element_success_occurrence_and_not_found(monkeypatch):
+    clicks = []
+    monkeypatch.setattr(
+        "deepin_computer_use.vision.grounding.locate_element_on_screen",
+        lambda q, **kw: (
+            [
+                {"label": "icon1", "center_x": 100, "center_y": 200},
+                {"label": "icon2", "center_x": 300, "center_y": 400},
+            ]
+            if q == "icon"
+            else []
+        ),
+    )
+    monkeypatch.setattr(
+        "deepin_computer_use.input.mouse_click",
+        lambda x, y, button="left", count=1, restore_cursor=False, **kw: clicks.append((x, y, button, count, restore_cursor)) or True,
+    )
+
+    res = click_element("icon", button="right", count=2, occurrence=1, restore_cursor=True)
+    assert res["success"] is True
+    assert res["total_matches"] == 2
+    assert res["matched"]["label"] == "icon2"
+    assert clicks == [(300, 400, "right", 2, True)]
+
+    miss = click_element("missing")
+    assert miss["success"] is False
+    assert miss["matches"] == []
+
+
+def test_screenshot_som_sources_grounding_and_all(monkeypatch):
+    from deepin_computer_use.screenshot import capture_screenshot
+
+    img = Image.new("RGB", (320, 200), "white")
+    monkeypatch.setattr("deepin_computer_use.screenshot.capture_screenshot_raw", lambda **kw: (img, "grim"))
+    monkeypatch.setattr("deepin_computer_use.screenshot.get_screen_size", lambda **kw: (320, 200))
+
+    calls = []
+
+    def fake_collect(image, mapping, **kw):
+        calls.append(kw)
+        return [{"id": 1, "source": "grounding", "label": "Gear", "role": "icon", "x": 10, "y": 10, "width": 20, "height": 20, "logical_center_x": 20, "logical_center_y": 20}]
+
+    monkeypatch.setattr("deepin_computer_use.vision.som.collect_som_marks", fake_collect)
+    monkeypatch.setattr("deepin_computer_use.vision.som.annotate_som_image", lambda im, m: im)
+
+    r1 = capture_screenshot(som=True, som_sources="grounding")
+    assert len(r1["som_marks"]) == 1
+    assert calls[0]["include_grounding"] is True
+    assert calls[0]["include_atspi"] is False
+    assert calls[0]["include_ocr"] is False
+
+    r2 = capture_screenshot(som=True, som_sources="all")
+    assert len(r2["som_marks"]) == 1
+    assert calls[1]["include_grounding"] is True
+    assert calls[1]["include_atspi"] is True
+    assert calls[1]["include_ocr"] is True
+
+
+def test_mcp_locate_and_click_element_with_hitl(monkeypatch):
+    import asyncio
+    from deepin_computer_use.server import MCPServer
+
+    monkeypatch.setenv("DCU_HITL_MODE", "confirm")
+    monkeypatch.setattr(
+        "deepin_computer_use.server.locate_element_on_screen",
+        lambda q, *a, **kw: [{"label": q, "center_x": 50, "center_y": 60}],
+    )
+    monkeypatch.setattr(
+        "deepin_computer_use.server.click_element",
+        lambda q, *a, **kw: {"success": True, "matched": {"label": q, "center_x": 50, "center_y": 60}},
+    )
+
+    server = MCPServer()
+    r_loc = asyncio.run(
+        server.handle_request({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "locate_element", "arguments": {"query": "search icon"}},
+        })
+    )
+    assert not r_loc["result"]["isError"]
+    assert json.loads(r_loc["result"]["content"][0]["text"])[0]["center_x"] == 50
+
+    # High-risk query blocked by HITL without confirmed=true
+    r_block = asyncio.run(
+        server.handle_request({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "click_element", "arguments": {"query": "确认支付"}},
+        })
+    )
+    assert json.loads(r_block["result"]["content"][0]["text"])["needs_user_confirmation"] is True
+
+    # Allowed when confirmed=true
+    r_ok = asyncio.run(
+        server.handle_request({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "click_element", "arguments": {"query": "确认支付", "confirmed": True}},
+        })
+    )
+    assert not r_ok["result"]["isError"]
+    assert json.loads(r_ok["result"]["content"][0]["text"])["success"] is True
+
+
+def test_doctor_report_includes_grounding_info_and_pass(monkeypatch):
+    from deepin_computer_use.diagnostics import doctor_report, format_doctor_report
+
+    clear_grounder()
+    monkeypatch.delenv("DCU_GROUNDING_BACKEND", raising=False)
+    monkeypatch.delenv("DCU_GROUNDING_URL", raising=False)
+
+    rep1 = doctor_report()
+    g_check1 = next(c for c in rep1["checks"] if "Pluggable Visual Grounding" in c["component"])
+    assert g_check1["status"] == "INFO"
+    assert "INFO" in format_doctor_report(rep1)
+
+    monkeypatch.setenv("DCU_GROUNDING_BACKEND", "uitars")
+    monkeypatch.setenv("DCU_GROUNDING_URL", "http://127.0.0.1:8001/v1/chat/completions")
+    rep2 = doctor_report()
+    g_check2 = next(c for c in rep2["checks"] if "Pluggable Visual Grounding" in c["component"])
+    assert g_check2["status"] == "PASS"

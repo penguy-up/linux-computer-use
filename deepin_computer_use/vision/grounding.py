@@ -358,3 +358,44 @@ def locate_element_on_screen(
             "center_y": ly + lh // 2,
         })
     return mapped
+
+
+def click_element(
+    query: str,
+    button: str = "left",
+    count: int = 1,
+    occurrence: int = 0,
+    window: Optional[str] = None,
+    active_window_only: bool = False,
+    crop_rect: Optional[Dict[str, int]] = None,
+    restore_cursor: bool = False,
+    socket_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Locate a UI element via the active VisualGrounder and click its center."""
+    matches = locate_element_on_screen(
+        query,
+        window=window,
+        active_window_only=active_window_only,
+        crop_rect=crop_rect,
+        socket_path=socket_path,
+    )
+    if not matches:
+        return {"success": False, "error": f"Element matching '{query}' not found", "matches": []}
+
+    idx = max(0, min(int(occurrence), len(matches) - 1))
+    target = matches[idx]
+    from ..input import mouse_click
+
+    mouse_click(
+        target["center_x"],
+        target["center_y"],
+        button=button,
+        count=count,
+        restore_cursor=restore_cursor,
+        **({"socket_path": socket_path} if socket_path else {}),
+    )
+    return {
+        "success": True,
+        "matched": target,
+        "total_matches": len(matches),
+    }

@@ -3,7 +3,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Deepin](https://img.shields.io/badge/Deepin%20OS-V25.3.0%20Wayland-0078d7.svg)](https://www.deepin.org/)
 [![Compositor](https://img.shields.io/badge/Compositor-Treeland%20(wlroots)-success.svg)](https://github.com/linuxdeepin/treeland)
-[![Version](https://img.shields.io/badge/version-v1.3.0-green.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-v1.4.0-green.svg)](pyproject.toml)
 
 [简体中文](README.md) | English
 
@@ -88,6 +88,8 @@ Screenshot   Windowing       Input Engine       AT-SPI Tree
 | `click_text` | Locate text via local RapidOCR and click its center. |
 | `wait_for_text` | Poll until target text appears on screen or in a window. |
 | `click_mark` | Click a numbered Set-of-Mark element from the last `screenshot(som=true)`. |
+| `locate_element` | Locate a UI element or icon by natural-language description via pluggable VisualGrounder (OmniParser v2 / UI-TARS). |
+| `click_element` | Locate a UI element or icon via pluggable VisualGrounder and click its center. |
 | `wait` | Wait for specified milliseconds (optionally returning a screenshot). |
 | `set_accessibility_text` | **[Non-Disruptive]** Set text directly via AT-SPI without stealing focus or moving cursor. |
 | `perform_accessibility_action`| **[Non-Disruptive]** Trigger semantic action (click, toggle) via AT-SPI without moving mouse. |
@@ -143,14 +145,22 @@ Add to your `claude_desktop_config.json`, Codex, or Antigravity MCP settings:
 
 ---
 
-## HITL Safety Guard & Audit Log
+## HITL Safety Guard, Audit Log & Optional Env Config
 
-Enable human-in-the-loop confirmation for high-risk actions and JSONL + keyframe audit logging via environment variables:
+Enable human-in-the-loop confirmation, JSONL + keyframe audit logging, pluggable visual grounding, and tool-group filtering via environment variables:
 
 ```bash
 export DCU_HITL_MODE=confirm          # off (default) | confirm (destructive hotkeys/commands/payment keywords) | strict (also gates closing windows & stopping isolated sessions)
+export DCU_HITL_REQUIRE_TOKEN=1       # Optional: require one-time server-issued confirmation_token
 export DCU_AUDIT_LOG=/tmp/dcu-audit.jsonl
 export DCU_AUDIT_KEYFRAMES=1          # Optional: save returned screenshot keyframes under keyframes/
+export DCU_AUDIT_REDACT_TEXT=1        # Optional: redact text payloads in type_text / set_accessibility_text logs
+export DCU_GROUNDING_BACKEND=uitars   # Optional: omniparser | uitars
+export DCU_GROUNDING_URL=http://127.0.0.1:8001/v1/chat/completions
+export DCU_TOOL_GROUPS=capture,input,windowing,vision  # Optional: restrict exposed MCP tool groups
+
+# Export audit log & keyframes as a self-contained HTML replay report
+python3 -m deepin_computer_use --export-audit /tmp/dcu-audit.jsonl --output /tmp/replay.html
 ```
 
 ---
