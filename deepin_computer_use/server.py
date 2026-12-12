@@ -267,8 +267,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                 "y": {"type": "integer", "description": "Target Y coordinate in pixels."},
                 "coordinate_space": {
                     "type": "string",
-                    "enum": ["logical", "image"],
-                    "description": "Coordinate space of (x, y): 'logical' (default) or 'image' (auto-mapped from last screenshot).",
+                    "enum": ["logical", "image", "normalized"],
+                    "description": "Coordinate space of (x, y): 'logical' (default), 'image' (from last screenshot), or 'normalized' (0..1000 relative to screen).",
                 },
                 "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
                 "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
@@ -278,7 +278,7 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "mouse_click",
-        "description": "Click the mouse at current or specified coordinate.",
+        "description": "Click the mouse at current or specified coordinate. Prefer 'normalized' (0..1000) when estimating visual coordinates.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -286,8 +286,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                 "y": {"type": "integer", "description": "Optional Y coordinate to click."},
                 "coordinate_space": {
                     "type": "string",
-                    "enum": ["logical", "image"],
-                    "description": "Coordinate space of (x, y): 'logical' (default) or 'image' (auto-mapped from last screenshot).",
+                    "enum": ["logical", "image", "normalized"],
+                    "description": "Coordinate space of (x, y): 'logical' (default), 'image' (from last screenshot), or 'normalized' (0..1000 relative to screen).",
                 },
                 "button": {
                     "type": "string",
@@ -367,8 +367,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                 "end_y": {"type": "integer", "description": "End Y coordinate."},
                 "coordinate_space": {
                     "type": "string",
-                    "enum": ["logical", "image"],
-                    "description": "Coordinate space of coordinates: 'logical' (default) or 'image'.",
+                    "enum": ["logical", "image", "normalized"],
+                    "description": "Coordinate space of coordinates: 'logical' (default), 'image', or 'normalized' (0..1000).",
                 },
                 "button": {
                     "type": "string",
@@ -404,8 +404,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                 "y": {"type": "integer", "description": "Optional Y coordinate to move cursor before scrolling."},
                 "coordinate_space": {
                     "type": "string",
-                    "enum": ["logical", "image"],
-                    "description": "Coordinate space of (x, y): 'logical' (default) or 'image'.",
+                    "enum": ["logical", "image", "normalized"],
+                    "description": "Coordinate space of (x, y): 'logical' (default), 'image', or 'normalized' (0..1000).",
                 },
                 "wait_ms": {
                     "type": "integer",
@@ -422,7 +422,7 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "press_key",
-        "description": "Press a key or key combination (e.g. 'Ctrl+C', 'Super', 'Alt+Tab', 'Return', 'Escape').",
+        "description": "Press a key or key combination (e.g. 'Ctrl+F', 'Ctrl+C', 'Super', 'Alt+Tab', 'Return', 'Escape'). Prefer keyboard shortcuts after confirming target window focus.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -766,7 +766,7 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "find_text",
-        "description": "Locate text on screen (or inside a background window) using local RapidOCR and return logical desktop coordinates.",
+        "description": "Locate text on screen (or inside a single window via `window` / `active_window_only=true` to avoid background window noise) using local RapidOCR.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -775,6 +775,7 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                 "case_sensitive": {"type": "boolean", "description": "Case-sensitive match (default: false)."},
                 "min_confidence": {"type": "number", "description": "Minimum OCR confidence 0..1 (default: 0.5)."},
                 "window": {"type": "string", "description": "Optional window app_id, title substring, or identifier."},
+                "active_window_only": {"type": "boolean", "description": "If true and `window` is omitted, restrict OCR to the currently active window only (default: false)."},
                 "crop_rect": {
                     "type": "object",
                     "properties": {
@@ -820,7 +821,7 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "wait_for_text",
-        "description": "Poll screen (or a window) via local RapidOCR until target text appears or timeout expires.",
+        "description": "Poll screen (or a single window) via local RapidOCR until target text appears or timeout expires. Prefer this over blind `wait` when waiting for UI loads.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -830,6 +831,7 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                 "exact": {"type": "boolean", "description": "Require exact text match (default: false)."},
                 "min_confidence": {"type": "number", "description": "Minimum OCR confidence 0..1 (default: 0.5)."},
                 "window": {"type": "string", "description": "Optional window app_id, title substring, or identifier."},
+                "active_window_only": {"type": "boolean", "description": "If true and `window` is omitted, restrict OCR polling to the currently active window only (default: false)."},
                 "crop_rect": {
                     "type": "object",
                     "properties": {
@@ -1022,6 +1024,10 @@ class MCPServer:
             sock = self._resolve_socket(args)
             res = await asyncio.to_thread(
                 capture_screenshot,
+                max_width=int(args.get("screenshot_max_width", 1280)),
+                max_height=int(args.get("screenshot_max_height", 800)),
+                output_format=str(args.get("screenshot_format", "jpeg")),
+                quality=int(args.get("screenshot_quality", 75)),
                 include_cursor=True,
                 **({"socket_path": sock} if sock else {}),
             )
@@ -1047,9 +1053,20 @@ class MCPServer:
         return None
 
     @staticmethod
-    def _resolve_coords(x: int, y: int, args: Dict[str, Any]) -> tuple[int, int]:
-        if args.get("coordinate_space") == "image":
+    def _resolve_coords(
+        x: int,
+        y: int,
+        args: Dict[str, Any],
+        socket_path: Optional[str] = None,
+    ) -> tuple[int, int]:
+        space = args.get("coordinate_space")
+        if space == "image":
             return map_image_to_logical(x, y)
+        if space == "normalized":
+            w, h = get_screen_size(socket_path=socket_path) if socket_path else get_screen_size()
+            cx = max(0.0, min(1000.0, float(x)))
+            cy = max(0.0, min(1000.0, float(y)))
+            return int(round(cx / 1000.0 * w)), int(round(cy / 1000.0 * h))
         return x, y
 
     async def execute_tool(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -1185,8 +1202,8 @@ class MCPServer:
             }
 
         elif name == "mouse_move":
-            x, y = self._resolve_coords(int(args["x"]), int(args["y"]), args)
             sock = self._resolve_socket(args)
+            x, y = self._resolve_coords(int(args["x"]), int(args["y"]), args, socket_path=sock)
             await asyncio.to_thread(mouse_move, x, y, **({"socket_path": sock} if sock else {}))
             return {
                 "content": [{"type": "text", "text": f"Moved cursor to ({x}, {y})"}],
@@ -1194,10 +1211,11 @@ class MCPServer:
             }
 
         elif name == "mouse_click":
+            sock = self._resolve_socket(args)
             x = args.get("x")
             y = args.get("y")
             if x is not None and y is not None:
-                x, y = self._resolve_coords(int(x), int(y), args)
+                x, y = self._resolve_coords(int(x), int(y), args, socket_path=sock)
             else:
                 if x is not None:
                     x = int(x)
@@ -1206,7 +1224,6 @@ class MCPServer:
             btn = args.get("button", "left")
             cnt = int(args.get("count", 1))
             restore_cursor = bool(args.get("restore_cursor", False))
-            sock = self._resolve_socket(args)
 
             await asyncio.to_thread(mouse_click, x, y, btn, cnt, restore_cursor, **({"socket_path": sock} if sock else {}))
             info = f"Clicked {btn} button {cnt} time(s)"
@@ -1248,11 +1265,11 @@ class MCPServer:
             }
 
         elif name == "mouse_drag":
-            sx, sy = self._resolve_coords(int(args["start_x"]), int(args["start_y"]), args)
-            ex, ey = self._resolve_coords(int(args["end_x"]), int(args["end_y"]), args)
+            sock = self._resolve_socket(args)
+            sx, sy = self._resolve_coords(int(args["start_x"]), int(args["start_y"]), args, socket_path=sock)
+            ex, ey = self._resolve_coords(int(args["end_x"]), int(args["end_y"]), args, socket_path=sock)
             btn = args.get("button", "left")
             restore_cursor = bool(args.get("restore_cursor", False))
-            sock = self._resolve_socket(args)
             await asyncio.to_thread(mouse_drag, sx, sy, ex, ey, btn, 10, 20, restore_cursor, **({"socket_path": sock} if sock else {}))
             info = f"Dragged from ({sx}, {sy}) to ({ex}, {ey})"
             if restore_cursor:
@@ -1263,16 +1280,16 @@ class MCPServer:
             }
 
         elif name == "mouse_scroll":
+            sock = self._resolve_socket(args)
             direction = args.get("direction", "down")
             amount = int(args.get("amount", 2))
             x = args.get("x")
             y = args.get("y")
             if x is not None and y is not None:
-                x, y = self._resolve_coords(int(x), int(y), args)
+                x, y = self._resolve_coords(int(x), int(y), args, socket_path=sock)
             else:
                 x = int(x) if x is not None else None
                 y = int(y) if y is not None else None
-            sock = self._resolve_socket(args)
             await asyncio.to_thread(mouse_scroll, direction, amount, x, y, **({"socket_path": sock} if sock else {}))
             info = f"Scrolled {direction} by {amount} units"
             if x is not None and y is not None:
@@ -1522,6 +1539,7 @@ class MCPServer:
             }
 
         elif name == "find_text":
+            extra = {"active_window_only": True} if bool(args.get("active_window_only", False)) else {}
             matches = await asyncio.to_thread(
                 find_text_on_screen,
                 args["query"],
@@ -1530,6 +1548,7 @@ class MCPServer:
                 float(args.get("min_confidence", 0.5)),
                 args.get("window"),
                 args.get("crop_rect"),
+                **extra,
             )
             return {
                 "content": [{"type": "text", "text": json.dumps(matches, ensure_ascii=False, indent=2)}],
@@ -1557,6 +1576,7 @@ class MCPServer:
             }
 
         elif name == "wait_for_text":
+            extra = {"active_window_only": True} if bool(args.get("active_window_only", False)) else {}
             res = await asyncio.to_thread(
                 wait_for_text,
                 args["query"],
@@ -1566,6 +1586,7 @@ class MCPServer:
                 float(args.get("min_confidence", 0.5)),
                 args.get("window"),
                 args.get("crop_rect"),
+                **extra,
             )
             content = [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}]
             if res.get("found"):

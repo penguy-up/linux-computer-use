@@ -171,6 +171,21 @@ def extract_text_boxes(
     return boxes
 
 
+def _resolve_active_window_target() -> Optional[str]:
+    """Resolve the currently active window title or app_id for single-window capture."""
+    try:
+        from ..windowing import get_active_window
+
+        app_id, title = get_active_window()
+        if title and str(title).strip():
+            return str(title).strip()
+        if app_id and str(app_id).strip():
+            return str(app_id).strip()
+    except Exception:
+        pass
+    return None
+
+
 def find_text_on_screen(
     query: str,
     exact: bool = False,
@@ -178,11 +193,16 @@ def find_text_on_screen(
     min_confidence: float = 0.5,
     window: Optional[str] = None,
     crop_rect: Optional[Dict[str, int]] = None,
+    active_window_only: bool = False,
 ) -> List[Dict[str, Any]]:
     """Locate text on screen (or inside a window/crop_rect) and return logical coordinates."""
     q = (query or "").strip()
     if not q:
         raise ValueError("query must not be empty")
+
+    target_window = window
+    if target_window is None and active_window_only:
+        target_window = _resolve_active_window_target()
 
     from ..screenshot import capture_screenshot
 
@@ -190,7 +210,7 @@ def find_text_on_screen(
         max_width=None,
         max_height=None,
         output_format="png",
-        window=window,
+        window=target_window,
         crop_rect=crop_rect,
         align_logical=True,
     )
@@ -290,6 +310,7 @@ def wait_for_text(
     min_confidence: float = 0.5,
     window: Optional[str] = None,
     crop_rect: Optional[Dict[str, int]] = None,
+    active_window_only: bool = False,
 ) -> Dict[str, Any]:
     """Poll until target text appears on screen or timeout_s expires."""
     t0 = time.monotonic()
@@ -297,12 +318,14 @@ def wait_for_text(
     interval = max(0.1, float(poll_interval_s))
 
     while True:
+        extra = {"active_window_only": True} if active_window_only else {}
         matches = find_text_on_screen(
             query=query,
             exact=exact,
             min_confidence=min_confidence,
             window=window,
             crop_rect=crop_rect,
+            **extra,
         )
         if matches:
             return {

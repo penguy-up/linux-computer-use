@@ -141,3 +141,114 @@ def test_mcp_server_hitl_and_audit_log(monkeypatch, tmp_path):
     assert entries[2]["args"]["api_token"] == "***REDACTED***"
     assert "keyframe_path" in entries[2]
     assert (tmp_path / "keyframes" / "00003_screenshot.png").exists()
+
+
+def test_normalized_coords_and_lightweight_return_screenshot(monkeypatch):
+    monkeypatch.setenv("DCU_HITL_MODE", "off")
+    clicks = []
+    shots = []
+
+    monkeypatch.setattr(
+        "deepin_computer_use.server.get_screen_size",
+        lambda socket_path=None: (1706, 1066) if socket_path is None else (1280, 720),
+    )
+    monkeypatch.setattr(
+        "deepin_computer_use.server.mouse_click",
+        lambda x, y, btn, cnt, rc, **kw: clicks.append((x, y, kw.get("socket_path"))) or True,
+    )
+    monkeypatch.setattr(
+        "deepin_computer_use.server.capture_screenshot",
+        lambda **kw: (
+            shots.append(kw)
+            or {
+                "base64_data": base64.b64encode(b"\xff\xd8\xff").decode("ascii"),
+                "mime_type": "image/jpeg",
+                "width": 1280,
+                "height": 800,
+            }
+        ),
+    )
+
+    server = MCPServer()
+
+    # Normalized (500, 500) on 1706x1066 -> (853, 533)
+    resp = asyncio.run(
+        server.handle_request({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "mouse_click",
+                "arguments": {
+                    "x": 500,
+                    "y": 500,
+                    "coordinate_space": "normalized",
+                    "wait_ms": 0,
+                    "return_screenshot": True,
+                },
+            },
+        })
+    )
+    assert not resp["result"]["isError"]
+    assert clicks[0] == (853, 533, None)
+    assert shots[0]["max_width"] == 1280
+    assert shots[0]["max_height"] == 800
+    assert shots[0]["output_format"] == "jpeg"
+    assert shots[0]["quality"] == 75
+
+    # Clamped normalized (1500, -10) on isolated 1280x720 -> (1280, 0)
+    resp_iso = asyncio.run(
+        server.handle_request({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "mouse_click",
+                "arguments": {
+                    "x": 1500,
+                    "y": -10,
+                    "coordinate_space": "normalized",
+                    "socket_path": "/tmp/iso/wayland-0",
+                },
+            },
+        })
+    )
+    assert not resp_iso["result"]["isError"]
+    assert clicks[1] == (1280, 0, "/tmp/iso/wayland-0")
+
+
+def test_find_text_active_window_only(monkeypatch):
+    from deepin_computer_use.vision import ocr
+
+    captured_windows = []
+    fake_img = Image.new("RGB", (200, 100), "white")
+    import io
+    buf = io.BytesIO()
+    fake_img.save(buf, format="PNG")
+    fake_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    monkeypatch.setattr("deepin_computer_use.windowing.get_active_window", lambda: ("wechat", "微信"))
+    monkeypatch.setattr(
+        "deepin_computer_use.screenshot.capture_screenshot",
+        lambda **kw: (
+            captured_windows.append(kw.get("window"))
+            or {
+                "base64_data": fake_b64,
+                "offset_x": 0,
+                "offset_y": 0,
+                "logical_scale_x": 1.0,
+                "logical_scale_y": 1.0,
+                "capture_backend": "ext_image_copy_capture_v1",
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        ocr,
+        "extract_text_boxes",
+        lambda img, min_confidence=0.5: [{"text": "文件传输助手", "confidence": 0.99, "x": 10, "y": 10, "width": 80, "height": 20}],
+    )
+
+    matches = ocr.find_text_on_screen("文件传输助手", active_window_only=True)
+    assert captured_windows == ["微信"]
+    assert len(matches) == 1
+    assert matches[0]["text"] == "文件传输助手"
