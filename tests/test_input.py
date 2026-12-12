@@ -159,6 +159,7 @@ def test_copy_to_clipboard_uses_devnull(monkeypatch):
         recorded["kwargs"] = kwargs
         return SimpleNamespace(returncode=0)
 
+    monkeypatch.setattr(keyboard, "write_clipboard_text", lambda text: False)
     monkeypatch.setattr(keyboard.subprocess, "run", fake_run)
     assert keyboard.copy_to_clipboard("hello") is True
     assert recorded["kwargs"]["stdout"] == subprocess.DEVNULL
@@ -181,3 +182,22 @@ def test_type_text_clipboard_saves_and_restores_clipboard(monkeypatch):
 
     assert keyboard.type_text("你好世界", method="clipboard") is True
     assert copied_values == ["你好世界", "previous-clip"]
+
+
+def test_mouse_scroll_with_coordinates_moves_first(monkeypatch):
+    events = []
+
+    class ScrollFakePtr(FakeUInputPointer):
+        def move_to(self, x, y):
+            events.append(("move", x, y))
+            super().move_to(x, y)
+
+        def scroll(self, steps=0, horizontal=False):
+            events.append(("scroll", steps, horizontal))
+
+    fake_ptr = ScrollFakePtr()
+    monkeypatch.setattr(pointer, "_uinput_pointer", fake_ptr)
+    monkeypatch.setattr(pointer.time, "sleep", lambda _: None)
+
+    assert pointer.mouse_scroll(direction="down", amount=3, x=300, y=400) is True
+    assert events == [("move", 300, 400), ("scroll", -3, False)]

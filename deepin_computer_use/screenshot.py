@@ -23,11 +23,31 @@ from .config import (
     WLRCTL_BIN,
     wayland_env,
 )
-from .wayland.capture import capture_output_image, capture_window_image
+from .atspi import find_window_bounds
+from .wayland.capture import capture_output_image, capture_window_image, is_window_copy_capture_safe
 from .wayland.outputs import get_desktop_geometry, get_displays
 
 # Global screen size cache to avoid expensive full-screen captures
 _screen_size_cache: Optional[Tuple[int, int]] = None
+
+# Last full-screen / crop screenshot coordinate mapping (image px -> logical px)
+_last_screenshot_mapping: Optional[Dict[str, Any]] = None
+
+
+def get_last_screenshot_mapping() -> Optional[Dict[str, Any]]:
+    """Return the coordinate mapping from the most recent desktop screenshot."""
+    return dict(_last_screenshot_mapping) if _last_screenshot_mapping is not None else None
+
+
+def map_image_to_logical(x: int, y: int) -> Tuple[int, int]:
+    """Map image pixel coordinates from the last screenshot to logical desktop coordinates."""
+    if not _last_screenshot_mapping:
+        return int(x), int(y)
+    scale_x = float(_last_screenshot_mapping.get("scale_x", 1.0))
+    scale_y = float(_last_screenshot_mapping.get("scale_y", 1.0))
+    offset_x = float(_last_screenshot_mapping.get("offset_x", 0.0))
+    offset_y = float(_last_screenshot_mapping.get("offset_y", 0.0))
+    return int(round(offset_x + x * scale_x)), int(round(offset_y + y * scale_y))
 
 
 def get_screen_size(force_refresh: bool = False) -> Tuple[int, int]:
@@ -158,6 +178,10 @@ def capture_screenshot(
     max_bytes: int = MAX_PAYLOAD_BYTES,
     window: Optional[str] = None,
     output: Optional[str] = None,
+    align_logical: bool = True,
+    allow_unsafe_capture: bool = False,
+    som: bool = False,
+    som_sources: str = "both",
 ) -> Dict[str, Any]:
     """Capture, process, downscale/compress, and encode screenshot as MCP payload.
 
@@ -165,20 +189,98 @@ def capture_screenshot(
     - Background per-window capture via `window` (ext-image-copy-capture-v1)
     - Specific monitor capture via `output` (ext-image-copy-capture-v1)
     - Zero-disk full-screen or `crop_rect` capture via `grim -`
+    - Aligning full-screen output size to logical desktop coordinates (`align_logical=True`)
     """
+    global _last_screenshot_mapping
     extra_meta: Dict[str, Any] = {}
     img: Optional[Image.Image] = None
     raw_bytes_len = 0
+    logical_w: Optional[int] = None
+    logical_h: Optional[int] = None
+    origin_x = 0
+    origin_y = 0
 
     if window is not None and str(window).strip():
-        img, wmeta = capture_window_image(window, include_cursor=include_cursor)
-        raw_bytes_len = img.width * img.height * (4 if img.mode == "RGBA" else 3)
-        extra_meta.update({
-            "capture_backend": wmeta.get("capture_backend", "ext_image_copy_capture_v1"),
-            "window_app_id": wmeta.get("window_app_id", ""),
-            "window_title": wmeta.get("window_title", ""),
-            "window_identifier": wmeta.get("window_identifier", ""),
-        })
+        safe, safe_reason = is_window_copy_capture_safe()
+        fallback_reason: Optional[str] = None
+        if safe or allow_unsafe_capture:
+            try:
+                img, wmeta = capture_window_image(window, include_cursor=include_cursor)
+                raw_bytes_len = img.width * img.height * (4 if img.mode == "RGBA" else 3)
+                extra_meta.update({
+                    "capture_backend": wmeta.get("capture_backend", "ext_image_copy_capture_v1"),
+                    "window_app_id": wmeta.get("window_app_id", ""),
+                    "window_title": wmeta.get("window_title", ""),
+                    "window_identifier": wmeta.get("window_identifier", ""),
+                })
+                if wmeta.get("buffer_type"):
+                    extra_meta["buffer_type"] = wmeta["buffer_type"]
+            except Exception as exc:
+                img = None
+                fallback_reason = str(exc)
+        else:
+            img = None
+            fallback_reason = safe_reason
+
+        if img is None:
+            raw_bytes, _mime, _orig_w, _orig_h = capture_screenshot_raw(
+                geometry=None,
+                include_cursor=include_cursor,
+                output_format="png",
+                quality=quality,
+            )
+            full_img = Image.open(io.BytesIO(raw_bytes))
+            raw_bytes_len = len(raw_bytes)
+            display_scale = 1.0
+            geom_origin_x = 0
+            geom_origin_y = 0
+            geom_logical_w: Optional[int] = None
+            geom_logical_h: Optional[int] = None
+            try:
+                displays = get_displays()
+                if displays:
+                    geom = get_desktop_geometry(displays)
+                    display_scale = float(geom.get("primary_scale") or 1.0)
+                    geom_origin_x = int(geom.get("origin_x", 0))
+                    geom_origin_y = int(geom.get("origin_y", 0))
+                    geom_logical_w = int(geom["logical_width"])
+                    geom_logical_h = int(geom["logical_height"])
+            except Exception:
+                pass
+
+            win_info = find_window_bounds(str(window))
+            bounds = win_info.get("bounds") if win_info else None
+            if bounds and bounds.get("width", 0) > 0 and bounds.get("height", 0) > 0:
+                bx = int(bounds["x"])
+                by = int(bounds["y"])
+                bw = int(bounds["width"])
+                bh = int(bounds["height"])
+                x0 = max(0, min(full_img.width - 1, bx))
+                y0 = max(0, min(full_img.height - 1, by))
+                x1 = max(x0 + 1, min(full_img.width, bx + bw))
+                y1 = max(y0 + 1, min(full_img.height, by + bh))
+                img = full_img.crop((x0, y0, x1, y1))
+                origin_x = int(round(x0 / display_scale))
+                origin_y = int(round(y0 / display_scale))
+                logical_w = max(1, int(round((x1 - x0) / display_scale)))
+                logical_h = max(1, int(round((y1 - y0) / display_scale)))
+                extra_meta.update({
+                    "capture_backend": "grim_window_crop",
+                    "window_app_id": win_info.get("app_name", ""),
+                    "window_title": win_info.get("window_title", ""),
+                    "fallback_reason": fallback_reason,
+                })
+            else:
+                img = full_img
+                origin_x = geom_origin_x
+                origin_y = geom_origin_y
+                logical_w = geom_logical_w
+                logical_h = geom_logical_h
+                extra_meta.update({
+                    "capture_backend": "grim_pipe_fallback",
+                    "fallback_reason": fallback_reason,
+                })
+
         if crop_rect:
             cx = max(0, int(crop_rect.get("x", 0)))
             cy = max(0, int(crop_rect.get("y", 0)))
@@ -211,31 +313,61 @@ def capture_screenshot(
             ch = max(1, int(crop_rect.get("height", img.height)))
             img = img.crop((cx, cy, min(img.width, cx + cw), min(img.height, cy + ch)))
     else:
-        geometry = None
-        if crop_rect:
-            cx = crop_rect.get("x", 0)
-            cy = crop_rect.get("y", 0)
-            cw = crop_rect.get("width", 100)
-            ch = crop_rect.get("height", 100)
-            geometry = f"{cx},{cy} {cw}x{ch}"
-
-        raw_bytes, _mime, _orig_w, _orig_h = capture_screenshot_raw(
-            geometry=geometry,
-            include_cursor=include_cursor,
-            output_format="png",
-            quality=quality,
-        )
-        raw_bytes_len = len(raw_bytes)
-        img = Image.open(io.BytesIO(raw_bytes))
-        extra_meta["capture_backend"] = "grim_pipe"
+        displays = []
         if crop_rect is None:
             try:
                 displays = get_displays()
+            except Exception:
+                displays = []
+
+        if crop_rect is None and len(displays) == 1:
+            try:
+                img, ometa = capture_output_image(
+                    output_name=displays[0].get("name") or None,
+                    include_cursor=include_cursor,
+                    timeout=1.5,
+                )
+                raw_bytes_len = img.width * img.height * (4 if img.mode == "RGBA" else 3)
+                extra_meta["capture_backend"] = ometa.get("capture_backend", "ext_image_copy_capture_v1")
+                if ometa.get("output_name"):
+                    extra_meta["output_name"] = ometa["output_name"]
+                if ometa.get("buffer_type"):
+                    extra_meta["buffer_type"] = ometa["buffer_type"]
+            except Exception:
+                img = None
+
+        if img is None:
+            geometry = None
+            if crop_rect:
+                cx = crop_rect.get("x", 0)
+                cy = crop_rect.get("y", 0)
+                cw = crop_rect.get("width", 100)
+                ch = crop_rect.get("height", 100)
+                geometry = f"{cx},{cy} {cw}x{ch}"
+
+            raw_bytes, _mime, _orig_w, _orig_h = capture_screenshot_raw(
+                geometry=geometry,
+                include_cursor=include_cursor,
+                output_format="png",
+                quality=quality,
+            )
+            raw_bytes_len = len(raw_bytes)
+            img = Image.open(io.BytesIO(raw_bytes))
+            extra_meta["capture_backend"] = "grim_pipe"
+
+        if crop_rect is None:
+            try:
+                if not displays:
+                    displays = get_displays()
                 if displays:
                     geom = get_desktop_geometry(displays)
+                    logical_w = int(geom["logical_width"])
+                    logical_h = int(geom["logical_height"])
+                    origin_x = int(geom.get("origin_x", 0))
+                    origin_y = int(geom.get("origin_y", 0))
                     extra_meta.update({
-                        "logical_width": geom["logical_width"],
-                        "logical_height": geom["logical_height"],
+                        "logical_width": logical_w,
+                        "logical_height": logical_h,
                         "display_scale": geom["primary_scale"],
                     })
             except Exception:
@@ -247,7 +379,20 @@ def capture_screenshot(
     target_w = coord_w
     target_h = coord_h
 
-    if scale is not None and scale > 0:
+    if (
+        align_logical
+        and window is None
+        and output is None
+        and crop_rect is None
+        and scale is None
+        and logical_w is not None
+        and logical_h is not None
+        and logical_w > 0
+        and logical_h > 0
+    ):
+        target_w = logical_w
+        target_h = logical_h
+    elif scale is not None and scale > 0:
         target_w = max(1, int(round(coord_w * scale)))
         target_h = max(1, int(round(coord_h * scale)))
 
@@ -264,6 +409,52 @@ def capture_screenshot(
     is_resized = (target_w != coord_w) or (target_h != coord_h)
     if is_resized:
         img = img.resize((target_w, target_h), Image.Resampling.LANCZOS)
+
+    is_window_fallback = extra_meta.get("capture_backend") in ("grim_window_crop", "grim_pipe_fallback")
+    offset_x = int(crop_rect.get("x", 0)) if crop_rect else origin_x
+    offset_y = int(crop_rect.get("y", 0)) if crop_rect else origin_y
+    if window is not None and not is_window_fallback:
+        logical_scale_x = 1.0
+        logical_scale_y = 1.0
+    elif logical_w is not None and logical_h is not None and logical_w > 0 and logical_h > 0 and target_w > 0 and target_h > 0:
+        logical_scale_x = round(logical_w / float(target_w), 6)
+        logical_scale_y = round(logical_h / float(target_h), 6)
+    else:
+        logical_scale_x = round(coord_w / float(target_w), 6) if target_w > 0 else 1.0
+        logical_scale_y = round(coord_h / float(target_h), 6) if target_h > 0 else 1.0
+
+    if som:
+        try:
+            from .vision.som import annotate_som_image, collect_som_marks
+
+            som_mapping = {
+                "scale_x": logical_scale_x,
+                "scale_y": logical_scale_y,
+                "offset_x": offset_x,
+                "offset_y": offset_y,
+                "display_scale": extra_meta.get("display_scale", 1.0),
+            }
+            src_mode = (som_sources or "both").strip().lower()
+            marks = collect_som_marks(
+                img,
+                som_mapping,
+                include_atspi=(src_mode in ("both", "atspi")),
+                include_ocr=(src_mode in ("both", "ocr")),
+            )
+            img = annotate_som_image(img, marks)
+            extra_meta["som_marks"] = [
+                {
+                    "id": m["id"],
+                    "source": m["source"],
+                    "label": m["label"],
+                    "role": m["role"],
+                    "x": m["logical_center_x"],
+                    "y": m["logical_center_y"],
+                }
+                for m in marks
+            ]
+        except Exception as som_exc:
+            extra_meta["som_error"] = str(som_exc)
 
     # Determine encoding format
     fmt = output_format.lower()
@@ -304,6 +495,26 @@ def capture_screenshot(
     b64_data = base64.b64encode(final_bytes).decode("ascii")
     effective_scale = (target_w / float(coord_w)) if coord_w > 0 else 1.0
 
+    coordinates_match_logical = (
+        (window is None or is_window_fallback)
+        and offset_x == 0
+        and offset_y == 0
+        and abs(logical_scale_x - 1.0) < 1e-4
+        and abs(logical_scale_y - 1.0) < 1e-4
+    )
+
+    if window is None or is_window_fallback:
+        _last_screenshot_mapping = {
+            "image_width": target_w,
+            "image_height": target_h,
+            "logical_width": logical_w or coord_w,
+            "logical_height": logical_h or coord_h,
+            "scale_x": logical_scale_x,
+            "scale_y": logical_scale_y,
+            "offset_x": offset_x,
+            "offset_y": offset_y,
+        }
+
     result = {
         "mime_type": target_mime,
         "data_url": f"data:{target_mime};base64,{b64_data}",
@@ -313,6 +524,11 @@ def capture_screenshot(
         "coordinate_width": coord_w,
         "coordinate_height": coord_h,
         "scale": round(effective_scale, 4),
+        "logical_scale_x": logical_scale_x,
+        "logical_scale_y": logical_scale_y,
+        "offset_x": offset_x,
+        "offset_y": offset_y,
+        "coordinates_match_logical": coordinates_match_logical,
         "resized": is_resized,
         "bytes": len(final_bytes),
         "original_bytes": raw_bytes_len,

@@ -1,71 +1,49 @@
-# Deepin Computer Use 演进路线图（对标 macOS Computer Use）
+# Deepin Computer Use 演进路线图（专注 Deepin OS V25 / Treeland，对标 macOS Computer Use）
 
-本文档基于 Deepin OS V25（Treeland Wayland 合成器）上的实机运行验证，对标成熟的 macOS Computer Use 方案（`ScreenCaptureKit` + `AXUIElement` + `CGEvent` + `CGVirtualDisplay`），梳理当前项目的能力差距与后续三阶段演进方向。
+本文档基于 Deepin OS V25（Treeland 0.12.4 / `treeland-protocols 0.9.1`）实机验证，对标 macOS Computer Use 方案（`ScreenCaptureKit` + `AXUIElement` + `CGEvent` + `CGVirtualDisplay`），梳理已完成能力、当前差距与后续演进方向。
+
+**核心定位**：本项目**专注于 Deepin OS V25 + Treeland 合成器**，只将极薄的 Treeland 原生协议驱动保持自研，上层评测、沙箱、专用视觉模型与 Agent 编排优先复用成熟开源生态（不重复造轮子）。
 
 ---
 
 ## 一、核心维度对比：macOS Computer Use vs 当前项目
 
-| 维度 | macOS Computer Use | 当前 `deepin-computer-use` (v1.1.0) | 核心差距 |
+| 维度 | macOS Computer Use | 当前 `deepin-computer-use`（Treeland 0.12.4） | 当前状态 |
 | :--- | :--- | :--- | :--- |
-| **图像采集** | `ScreenCaptureKit`（GPU 硬件加速、支持**按窗口独立截屏**，窗口被遮挡也能抓） | `grim` 子进程（`zwlr_screencopy`），仅整屏/矩形裁剪 + 临时文件 + Pillow 重编码 | 无法抓取后台被遮挡窗口；每次截屏有子进程与编解码开销 |
-| **UI 语义树** | `AXUIElement` 生态统一，支持**按坐标反查元素**与丰富属性 | AT-SPI 2.0（GTK/Qt 较好，但微信、小程序、部分 Electron/XWayland 缺失严重） | 国产桌面高频应用（微信/WPS/钉钉）存在大量 AT-SPI 盲区 |
-| **输入注入** | `CGEvent` 原生逻辑坐标，原生 Unicode 文本输入（不污染剪贴板），支持直接读取真实鼠标位置，免 root | `/dev/uinput`（需 `input` 组权限）+ `wtype` + `wl-copy`/`Ctrl+V` 粘贴 | Wayland 安全模型下无法获取用户真实光标位置（`CursorGuard` 只能恢复 Agent 自身坐标）；多屏与分数缩放未适配 |
-| **后台无打扰** | 支持虚拟副屏（`CGVirtualDisplay`）+ 后台窗口截屏 | `launch_isolated_app` 目前仅脱离进程会话，仍运行在主桌面 | 缺少真正的隔离虚拟显示与独立输入 seat，高并发下仍与用户争抢键鼠焦点 |
-| **安全与审计** | 系统级 TCC 授权 + 常见 HITL 人工确认、敏感操作拦截 | 已堵住任意 PID 终止漏洞，但缺少命令白名单、敏感页面拦截与操作回放 | 面向生产/企业场景仍缺少风控护栏与可观测性 |
+| **图像采集** | `ScreenCaptureKit`（GPU 加速、支持**按窗口独立截屏**，窗口被遮挡也能抓） | 原生 `ext_image_copy_capture_v1`：SHM 输出全屏捕获 + **`zwp_linux_dmabuf_v1` + `libgbm` 后台单窗抓帧**（`grim -` 兜底） | **已追平** |
+| **多屏 & HiDPI 坐标** | 原生逻辑 Point 坐标统一 | `zxdg_output_v1` + `treeland_output_manager_v2` 主屏识别 + `align_logical` 自动归一化 | **已追平** |
+| **窗口与工作区** | `CGWindowList` / 私有 Spaces API（受限） | `treeland_foreign_toplevel_v3`（PID/输出/父子）+ `ext_workspace_v1` + `treeland_compositor_action_v1` | **优于 macOS** |
+| **UI 语义与定位** | `AXUIElement` 生态统一，支持按坐标反查 | **`AT-SPI 2.0` → 本地 `RapidOCR`（`find_text`/`click_text`/`wait_for_text`）→ `SoM` 编号标注** 三级混合定位 | **已基本追平** |
+| **输入注入** | `CGEvent` 原生 Unicode 直注（免 root），支持读取真实物理鼠标位置 | 持久化 `zwp_virtual_keyboard_v1` + 持久化 `ext_data_control_v1` 剪贴板（0.8ms 粘贴+自动还原）+ Caps Lock 感知 + `/dev/uinput` 绝对坐标指针 | **接近追平**（Wayland 仍无法读物理光标坐标；中文经由剪贴板） |
+| **后台无打扰** | 支持虚拟副屏（`CGVirtualDisplay`）+ 后台窗口截屏 | 已支持后台单窗抓帧与工作区切换；`launch_isolated_app` 仍运行在主桌面会话 | **待补齐**（独立 Headless 合成器 + `bwrap`） |
+| **安全与审计** | 系统级 TCC 授权 + 常见 HITL 人工确认 | 已有安全 `compositor_action` 白名单与隔离 PID 防误杀；缺少高危动作 HITL 确认与操作回放 | **待补齐** |
 
 ---
 
-## 二、后续演进方向
+## 二、已落地阶段总结
 
-### 阶段一（P0 · 短期）：打磨现有链路至工业级稳定与低延迟
+### 阶段一（P0 · 底层链路打磨）
+1. **零落盘截屏 + 原生全屏输出捕获** ✅（`ext_image_copy_capture_v1` SHM 输出 + `grim -` 兜底）
+2. **多显示器、主屏识别与 HiDPI 分数缩放归一化** ✅（`zxdg_output_manager_v1` + `treeland_output_manager_v2` + `treeland_output_uuid_manager_v1` + `align_logical`）
+3. **后台被遮挡单窗口截屏（DMA-BUF）** ✅（Treeland 版本守卫 + `zwp_linux_dmabuf_v1` + `libgbm` 线性 BO 读回 + `grim_window_crop` 安全降级）
+4. **本地轻量 OCR 混合定位引擎** ✅（`rapidocr_onnxruntime` 驱动 `find_text` / `click_text` / `wait_for_text`）
+5. **面向 VLM 的 Set-of-Mark（SoM）视觉标注** ✅（`screenshot(som=true)` 融合 AT-SPI + OCR 去重编号 + `click_mark`）
 
-1. **零落盘截屏 + 持久化连接（降延迟）**
-   - 截屏改为 `grim -` 直接走 `stdout` 内存管道，消除临时文件磁盘 I/O。
-   - 用常驻轻量 helper 或 Python Wayland 绑定替代每次操作 fork `wlrctl` / `wtype` / `grim`，将单步交互延迟从百毫秒级压低至 `< 50ms`。
-2. **多显示器与 HiDPI（分数缩放）坐标系归一化**
-   - 接入 `wlr-randr` / `xdg-output` 获取各屏幕逻辑几何与缩放因子 `scale`。
-   - 统一截图坐标、AT-SPI 坐标与 UInput 绝对坐标三套映射关系，解决多屏与 `125%` / `150%` 缩放下的点击偏移。
-3. **面向 VLM 的视觉增强（SoM & 窗口自动裁剪）**
-   - `screenshot` 增加可选的 **Set-of-Mark（SoM）** 模式：将 AT-SPI 可交互节点自动绘制编号框叠加到截图上，模型直接报编号即可点击，显著降低纯坐标点击误差。
-   - 增加 `screenshot(window=...)` 按目标窗口自动裁剪，减少无关像素与模型 Token 消耗。
-
----
-
-### 阶段二（P1 · 中期）：补齐 macOS 级核心体验，发挥 Linux/Wayland 架构优势
-
-1. **真正的无打扰虚拟桌面（核心差异化方向）**
-   - Linux/Wayland 相比 macOS 最大的底层优势是**可编程的合成器生态**。
-   - 升级 `launch_isolated_app`：内置拉起 headless Wayland 合成器（如 `cage` / `weston --backend=headless` / Treeland headless output），为 Agent 分配**独立的 `WAYLAND_DISPLAY` + 独立虚拟 seat（独立光标、键盘与剪贴板）**。
-   - 效果：用户在主桌面正常办公，Agent 在独立虚拟屏中运行微信、浏览器或自动化任务，实现**100% 物理零冲突**。
-2. **窗口级后台截屏（对标 `ScreenCaptureKit`）**
-   - 接入 `xdg-desktop-portal` ScreenCast（PipeWire）或 Wayland 新标准 `ext-image-copy-capture-v1` / Treeland 窗口捕获接口，实现「无需置顶、不遮挡用户」的后台单窗口抓帧。
-3. **混合 UI 定位引擎（AT-SPI + 本地轻量 OCR）**
-   - 针对微信、小程序、游戏/Canvas 等无障碍树缺失的场景，提供可选本地轻量 OCR（如 RapidOCR / PaddleOCR ONNX），暴露统一的 `find_text` / `click_text` 语义工具。
-   - 形成 **`AT-SPI 语义优先 → 本地 OCR 兜底 → 视觉模型坐标`** 的三级定位体系。
+### 阶段二（P1 · Treeland 0.12.4 原生协议拓展）
+1. **原生工作区与安全合成器动作** ✅（`ext_workspace_manager_v1` + `treeland_compositor_action_v1`）
+2. **全局键盘锁与鼠标/拖拽活动感知** ✅（`treeland_keyboard_state_notify_v1` + `treeland_active_notify_v1`）
+3. **键盘与剪贴板持久化驻留连接** ✅（纯 Python `zwp_virtual_keyboard_v1` + `ext_data_control_v1` + `SCM_RIGHTS`，消除 `wtype`/`wl-copy` 子进程 fork 与首键丢键）
 
 ---
 
-### 阶段三（P2 · 长期）：Treeland 深度协同、安全护栏与生态化
+## 三、后续演进方向（专注 Deepin + 复用成熟生态）
 
-1. **与 Treeland / DDE 合成器深度协同**
-   - 推动或对接 Treeland 私有扩展协议，补齐通用 Wayland 缺失的 3 项关键能力：
-     - 查询全局真实光标坐标（让 `CursorGuard` 真正恢复用户物理鼠标）。
-     - 按窗口 ID 直接发送事件与查询精确窗口几何坐标（替代按 `app_id` / 标题模糊匹配）。
-     - 输入法 / 文本注入协议（`zwp_text_input` / IME 直连），彻底摆脱剪贴板粘贴输入中文的限制。
-2. **安全策略、人机协同（HITL）与审计回放**
-   - 为 `launch_isolated_app` 增加可执行路径白名单或 `bubblewrap`（`bwrap`）沙箱隔离。
-   - 增加高危动作策略钩子：检测到支付、登录、密码框或删除确认时自动返回 `needs_user_confirmation` 暂停等待人工接管。
-   - 内置轻量级操作审计日志（JSONL + 关键帧截图），支持任务失败后回放排障。
-3. **多架构与通用 Linux Wayland 兼容**
-   - 移除仓库内嵌的 x86-64 预编译二进制，改为标准打包依赖 + CI 构建多架构发行包（`x86_64`、`arm64`、`loongarch64`），契合国产桌面生态。
-   - 将合成器适配层抽象为可插拔后端（`Treeland` / `wlroots (Sway/Hyprland)` / `KWin` / `Mutter`），从 Deepin 专属工具演进为通用 Linux Wayland Computer Use 基础设施。
-
----
-
-## 三、推荐的近期落地优先级
-
-如果优先追求最高投入产出比，建议按以下顺序推进：
-
-1. **P0 优先**：`grim -` 零落盘截屏 + 多屏/分数缩放坐标校准 + 本地轻量 OCR `click_text`（直接提升微信、小程序等真实中文应用的操作成功率）。
-2. **P1 重点**：基于 Headless Wayland 的独立虚拟屏与独立 seat，建立超越 macOS 的真·后台无打扰能力。
+1. **OCR 推理加速与专用图标定位接入（高优先）**
+   - 优化纯 CPU ONNXRuntime 推理延迟（如 `det_limit_side_len` 调优、多线程与 `crop_rect` 局部增量识别），将单次 OCR 耗时由 5–7s 压低至 `< 1s`。
+   - 对纯图标无文字场景，保留可插拔视觉定位接口，直接复用开源 **`OmniParser v2`** 或 **`UI-TARS`** 等专用 GUI Grounding 模型，避免手工 CV 规则。
+2. **真·后台无打扰虚拟桌面（复用现成 Headless 合成器 + `bwrap`）**
+   - 升级 `launch_isolated_app`：直接拉起 `weston --backend=headless` / `cage` 等轻量 Headless Wayland 合成器，配合 Deepin 25 预装的 `bwrap`（bubblewrap）沙箱，为 Agent 分配**独立 `WAYLAND_DISPLAY` + 独立虚拟 seat**，实现人与 Agent 100% 物理零冲突。
+3. **对接上层生态与生产级护栏**
+   - **上层生态复用**：提供与 `trycua/cua` 等开源 Computer Use 框架兼容的 Deepin/Treeland 后端适配器，直接复用其多模型路由、轨迹回放与基准评测能力。
+   - **安全策略与 HITL**：增加密码框/支付/删除确认等高危动作暂停钩子（`needs_user_confirmation`）与轻量级 JSONL + 关键帧操作回放日志。
+   - **多架构分发**：移除仓库内嵌 x86-64 预编译二进制依赖，支持 Deepin 主流架构（`x86_64`、`arm64`、`loongarch64`）标准化打包。

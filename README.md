@@ -15,14 +15,15 @@
 
 ## 核心特性
 
-- **⚡ Wayland 原生高效截图 & 后台单窗口捕获**：支持 `ext_image_copy_capture_manager_v1` 后台单窗口抓帧（窗口被遮挡也能抓、无需切焦点），全屏/区域截屏采用 `grim -` 内存管道零落盘；支持等比缩放、区域裁切、JPEG/PNG 格式压缩及体积控制。
-- **🪟 Treeland v3 顶层窗口与多屏 HiDPI 管理**：原生集成 `treeland_foreign_toplevel_manager_v3` 与 `zxdg_output_manager_v1`（保留 `wlrctl` 回退），支持枚举窗口 `pid`/`identifier`/`states`、精确读取激活窗口、按标识控制窗口以及多屏与分数缩放坐标归一化。
+- **⚡ Wayland 原生高效截图 & 后台单窗口捕获**：支持 `ext_image_copy_capture_manager_v1`（SHM 全屏输出 + `zwp_linux_dmabuf_v1` + `libgbm` **后台被遮挡单窗口抓帧**），并保留 `grim -` 内存管道自动降级；支持等比缩放、区域裁切、JPEG/PNG 压缩及体积控制。
+- **🪟 Treeland v3 窗口、工作区与多屏 HiDPI 管理**：原生集成 `treeland_foreign_toplevel_manager_v3`（含 `pid`/`identifier`/`outputs`/`parent_identifier`/`states`）、`treeland_output_manager_v2` 主屏识别、`zxdg_output_manager_v1` 分数缩放归一化、`ext_workspace_manager_v1` 虚拟工作区管理及 `treeland_compositor_action_v1` 安全合成器动作。
+- **🔍 本地 OCR + Set-of-Mark (SoM) 混合定位**：可选集成 `rapidocr-onnxruntime`（`pip install -e ".[ocr]"`）提供 `find_text`、`click_text`、`wait_for_text`，弥补微信、小程序等 AT-SPI 盲区；`screenshot(som=true)` 自动融合 AT-SPI 与 OCR 绘制编号框并配合 `click_mark` 精确点击。
 - **🛡️ 零抢占 / 不扰民模式 (Non-Disruptive Mode)**：
   - **AT-SPI 纯语义输入与点击**：通过 `set_accessibility_text` 与 `perform_accessibility_action`，直接经由 D-Bus 接口在后台向目标控件写入文本或触发动作，**完全不移动物理鼠标，不抢夺键盘焦点**。
   - **光标保护机制 (Cursor Guard)**：物理点击与拖拽支持 `restore_cursor` 参数，在毫秒级瞬态动作完成后瞬间将物理鼠标指针复原回原坐标，绝不打乱用户当前鼠标轨迹。
   - **焦点保护机制 (Focus Guard)**：击键与文本输入支持 `restore_focus` 参数，操作完成后自动将桌面焦点切回用户原本正在输入的窗口。
   - **独立沙箱会话 (Isolated Session)**：提供 `launch_isolated_app`、`list_isolated_apps`、`stop_isolated_app`，支持为后台任务提供隔离的运行环境，彻底与当前桌面绝缘。
-- **⌨️ Wayland 虚拟键盘**：基于 `zwp_virtual_keyboard_manager_v1` 协议（通过内置 `wtype` 与 `wlrctl`），无需 root 权限即可直接输入文字、触发各类复杂组合快捷键（如 `Ctrl+C`、`Super`、`Alt+Tab` 等）。
+- **⌨️ 持久化 Wayland 虚拟键盘与原生剪贴板**：纯 Python 持久化连接 `zwp_virtual_keyboard_manager_v1`（零 fork + 首键丢失预热）与 `ext_data_control_manager_v1`（毫秒级中文粘贴与剪贴板自动还原），支持 `treeland_keyboard_state_notify_v1`（Caps/Num Lock 状态感知），并保留 `wtype` / `wl-copy` 回退。
 - **🖱️ 高精度鼠标与指针控制**：支持基于 `/dev/uinput` 的绝对坐标指针设备，将逻辑桌面像素精确映射到屏幕，并具备 `ydotool` 与 XWayland `xdotool` 回退机制。
 - **♿ AT-SPI 无障碍组件树提取**：集成 Linux AT-SPI 2.0，可遍历当前系统及目标应用的 UI 控件树、获取控件边界坐标、获取当前前台激活窗口（`get_active_window`）。
 - **🩺 自带 Doctor 系统诊断**：提供 CLI 和 MCP 工具级别的自检报告，覆盖操作系统、Treeland 合成器、Wayland 协议可用性、权限状态和辅助功能总线。
@@ -34,20 +35,31 @@
 
 | 工具名称 | 描述 |
 | :--- | :--- |
-| `screenshot` | 截取屏幕、指定显示器（`output`）或后台单窗口（`window`）画面，支持缩放、格式（png/jpeg）、压缩质量、矩形裁切与光标显示。 |
-| `list_windows` | 列出当前桌面所有活动的 Wayland 与 XWayland 顶层窗口（含 `app_id`、标题、`pid`、`identifier` 与实时状态）。 |
+| `screenshot` | 截取屏幕、指定显示器（`output`）或后台单窗口（`window`）画面，支持缩放、格式（png/jpeg）、压缩质量、矩形裁切、光标显示及 `som=true` 编号标注。 |
+| `open_app` | 按应用名、`.desktop` ID 或二进制唤醒/启动应用（等效 macOS `open -a`）。 |
+| `list_windows` | 列出当前桌面所有活动的 Wayland 与 XWayland 顶层窗口（含 `app_id`、标题、`pid`、`identifier`、`outputs`、`parent_identifier` 与实时状态）。 |
 | `get_active_window` | 获取当前正在前台聚焦/激活的应用名称与窗口标题。 |
-| `focus_window` | 通过 `app_id` 或标题关键词聚焦并激活目标窗口。 |
-| `close_window` | 通过 `app_id` 或标题关闭指定窗口。 |
+| `focus_window` | 通过 `identifier`、`app_id` 或标题关键词聚焦并激活目标窗口。 |
+| `close_window` | 通过 `identifier`、`app_id` 或标题关闭指定窗口。 |
 | `maximize_window` | 最大化指定窗口。 |
 | `minimize_window` | 最小化指定窗口。 |
+| `list_workspaces` | 通过 `ext_workspace_manager_v1` 列出虚拟工作区及激活状态。 |
+| `switch_workspace` | 按名称、ID、序号或 `prev`/`next` 切换虚拟工作区。 |
+| `compositor_action` | 触发安全的 Treeland 合成器动作（如 `show_desktop`、`toggle_multitask_view`、`workspace_1..12`、`zoom_in/out/reset`）。 |
 | `mouse_move` | 移动光标至绝对逻辑坐标 `(x, y)`。 |
 | `mouse_click` | 在指定坐标点击鼠标（支持左键/右键/中键，支持 `restore_cursor` 光标自动复位防抢占）。 |
 | `mouse_down` / `mouse_up` | 按下与释放鼠标按键。 |
+| `release_all_buttons` | 释放所有当前处于按住状态的鼠标按键。 |
 | `mouse_drag` | 从起始坐标平滑拖拽至结束坐标（支持 `restore_cursor` 光标自动复位）。 |
 | `mouse_scroll` | 滚动鼠标滚轮（垂直方向或水平方向）。 |
 | `press_key` | 发送单个按键或组合快捷键（支持 `restore_focus` 自动恢复用户焦点）。 |
 | `type_text` | 向输入框输入文本（支持直接传入 `app_name` 与 `element` 走 AT-SPI 语义输入，或设置 `restore_focus` 恢复焦点）。 |
+| `get_keyboard_state` | 查询全局 Caps Lock 与 Num Lock 锁定状态。 |
+| `find_text` | 基于本地 RapidOCR 在全屏或后台窗口中查找文字并返回逻辑坐标。 |
+| `click_text` | 基于本地 RapidOCR 定位文字并点击中心坐标。 |
+| `wait_for_text` | 轮询等待目标文字出现在屏幕或指定窗口中。 |
+| `click_mark` | 点击最近一次 `screenshot(som=true)` 返回的编号元素 `mark_id`。 |
+| `wait` | 等待指定毫秒数（可选附带截图）。 |
 | `set_accessibility_text` | **【零扰民】** 直接通过 AT-SPI 向控件注入文本，**不移动光标、不切走焦点**。 |
 | `perform_accessibility_action` | **【零扰民】** 直接通过 AT-SPI 触发控件语义动作（点击、展开等），**无需鼠标光标参与**。 |
 | `get_cursor_position` | 获取当前鼠标光标所在坐标。 |

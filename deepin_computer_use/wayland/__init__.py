@@ -2,6 +2,8 @@
 
 from .capture import capture_output_image, capture_window_image, decode_shm_buffer
 from .client import WaylandConnection, WaylandProtocolError, probe_protocols
+from .clipboard import close_clipboard_owner, read_clipboard_text, write_clipboard_text
+from .input_state import get_keyboard_lock_state, observe_seat_activity
 from .outputs import (
     get_desktop_geometry,
     get_displays,
@@ -12,6 +14,13 @@ from .toplevels import (
     get_active_toplevel,
     list_toplevels,
     perform_toplevel_action,
+)
+from .virtual_keyboard import close_virtual_keyboard, get_virtual_keyboard
+from .workspaces import (
+    SAFE_COMPOSITOR_ACTIONS,
+    list_workspaces,
+    switch_workspace,
+    trigger_compositor_action,
 )
 
 __all__ = [
@@ -28,4 +37,15 @@ __all__ = [
     "capture_window_image",
     "capture_output_image",
     "decode_shm_buffer",
+    "SAFE_COMPOSITOR_ACTIONS",
+    "list_workspaces",
+    "switch_workspace",
+    "trigger_compositor_action",
+    "get_keyboard_lock_state",
+    "observe_seat_activity",
+    "read_clipboard_text",
+    "write_clipboard_text",
+    "close_clipboard_owner",
+    "get_virtual_keyboard",
+    "close_virtual_keyboard",
 ]

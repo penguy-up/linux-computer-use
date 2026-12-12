@@ -1,0 +1,27 @@
+"""Vision grounding helpers: local RapidOCR and Set-of-Mark (SoM) annotation."""
+
+from .ocr import (
+    click_text,
+    extract_text_boxes,
+    find_text_on_screen,
+    is_ocr_available,
+    wait_for_text,
+)
+from .som import (
+    annotate_som_image,
+    collect_som_marks,
+    get_last_som_marks,
+    get_som_mark,
+)
+
+__all__ = [
+    "is_ocr_available",
+    "extract_text_boxes",
+    "find_text_on_screen",
+    "click_text",
+    "wait_for_text",
+    "collect_som_marks",
+    "annotate_som_image",
+    "get_last_som_marks",
+    "get_som_mark",
+]

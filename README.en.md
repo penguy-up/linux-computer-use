@@ -15,14 +15,15 @@ Inspired by [ilysenko/codex-desktop-linux](https://github.com/ilysenko/codex-des
 
 ## Features
 
-- **⚡ Native Wayland Screencopy & Background Window Capture**: Uses `ext_image_copy_capture_manager_v1` for zero-disk, occluded-safe background per-window capture and `grim -` stdout pipes for full-screen/region capture. Supports downscaling, cropping, JPEG/PNG format selection, and payload size bounds.
-- **🪟 Treeland v3 Window & Multi-Monitor HiDPI Management**: Native integration with `treeland_foreign_toplevel_manager_v3` and `zxdg_output_manager_v1` (with `wlrctl` fallback) to list windows (`pid`, `identifier`, `states`), query compositor-authoritative active focus, control windows by stable ID, and normalize multi-monitor / fractional-scale coordinates.
+- **⚡ Native Wayland Screencopy & Background Window Capture**: Uses `ext_image_copy_capture_manager_v1` (SHM output capture + `zwp_linux_dmabuf_v1` & `libgbm` occluded-safe background per-window capture) with `grim -` stdout pipe fallback. Supports downscaling, cropping, JPEG/PNG format selection, and payload size bounds.
+- **🪟 Treeland v3 Window, Workspace & HiDPI Management**: Native integration with `treeland_foreign_toplevel_manager_v3` (`pid`, `identifier`, `outputs`, `parent_identifier`, `states`), `treeland_output_manager_v2` primary display detection, `zxdg_output_manager_v1` fractional-scale normalization, `ext_workspace_manager_v1` virtual workspaces, and `treeland_compositor_action_v1` safe actions.
+- **🔍 Local OCR + Set-of-Mark (SoM) Grounding**: Optional `rapidocr-onnxruntime` (`pip install -e ".[ocr]"`) powers `find_text`, `click_text`, and `wait_for_text` for apps without AT-SPI trees; `screenshot(som=true)` overlays numbered AT-SPI + OCR marks for `click_mark`.
 - **🛡️ Non-Disruptive Mode (Zero-Hijack)**:
   - **AT-SPI Direct Semantic Input & Actions**: Directly inject text via `set_accessibility_text` or trigger semantic button clicks via `perform_accessibility_action` over D-Bus **without moving the physical mouse cursor or stealing active keyboard focus**.
   - **Cursor Guard**: Mouse clicks and drags accept `restore_cursor: true`, instantly snapping the physical mouse cursor back to where the user had it within milliseconds.
   - **Focus Guard**: Keyboard input and typing accept `restore_focus: true`, returning active window focus back to the user's active application after typing.
   - **Isolated Session Management**: Built-in `launch_isolated_app`, `list_isolated_apps`, and `stop_isolated_app` allow running background agent workflows in isolated environments without disturbing the primary desktop.
-- **⌨️ Wayland Virtual Keyboard**: Uses `zwp_virtual_keyboard_manager_v1` via `wtype` and `wlrctl` to emit real keyboard events, complex key combinations (e.g. `Ctrl+Shift+T`, `Super`, `Alt+Tab`), and literal text without root permissions.
+- **⌨️ Persistent Wayland Virtual Keyboard & Native Clipboard**: Pure-Python persistent `zwp_virtual_keyboard_manager_v1` (zero-fork with Shift warmup) and `ext_data_control_manager_v1` clipboard (sub-ms UTF-8 paste & restore), plus `treeland_keyboard_state_notify_v1` Caps/Num Lock detection and `wtype`/`wl-copy` fallbacks.
 - **🖱️ Precision Mouse & Pointer Control**: Supports `/dev/uinput` absolute direct pointer mapping to desktop logical resolution, with fallbacks to `ydotool` and XWayland `xdotool`.
 - **♿ AT-SPI Accessibility Tree**: Direct Python AT-SPI 2.0 integration to inspect running application widget hierarchies, retrieve UI element bounds, active focused window (`get_active_window`), and trigger semantic UI actions.
 - **🩺 Built-in Doctor Diagnostics**: CLI and MCP tool to report environment readiness across OS version, Treeland compositor status, Wayland protocols, input permissions, and accessibility bus.
@@ -60,20 +61,31 @@ Screenshot   Windowing       Input Engine       AT-SPI Tree
 
 | Tool Name | Description |
 | :--- | :--- |
-| `screenshot` | Capture screen, specific display (`output`), or background window (`window`) with configurable scale, format (png/jpeg), quality, crop rect, and cursor overlay. |
-| `list_windows` | Enumerate all running Wayland and XWayland toplevel windows on Treeland (with `app_id`, title, `pid`, `identifier`, and live states). |
+| `screenshot` | Capture screen, specific display (`output`), or background window (`window`) with scale, format, quality, crop rect, cursor overlay, and `som=true` Set-of-Mark annotation. |
+| `open_app` | Open, wake from tray/dock, or focus a desktop application (macOS `open -a` equivalent). |
+| `list_windows` | Enumerate all running Wayland and XWayland toplevel windows on Treeland (with `app_id`, title, `pid`, `identifier`, `outputs`, `parent_identifier`, and live states). |
 | `get_active_window` | Get current active application and window title. |
-| `focus_window` | Bring a window to front and activate focus by `app_id` or title. |
-| `close_window` | Request closing a window by `app_id` or title. |
+| `focus_window` | Bring a window to front and activate focus by `identifier`, `app_id`, or title. |
+| `close_window` | Request closing a window by `identifier`, `app_id`, or title. |
 | `maximize_window` | Maximize a window. |
 | `minimize_window` | Minimize a window. |
+| `list_workspaces` | List virtual workspaces via `ext_workspace_manager_v1`. |
+| `switch_workspace` | Switch workspace by name, id, 1-based index, or `prev`/`next`. |
+| `compositor_action` | Trigger a safe Treeland compositor action (`show_desktop`, `toggle_multitask_view`, `workspace_1..12`, `zoom_in/out/reset`). |
 | `mouse_move` | Move cursor to absolute logical `(x, y)` coordinate. |
 | `mouse_click` | Click at `(x, y)` (supports `restore_cursor` for Cursor Guard). |
 | `mouse_down` / `mouse_up` | Press and release mouse buttons. |
+| `release_all_buttons` | Release any mouse buttons currently held down. |
 | `mouse_drag` | Drag with mouse from start coordinate to end coordinate (supports `restore_cursor`). |
 | `mouse_scroll` | Scroll vertical or horizontal mouse wheel. |
 | `press_key` | Send key or hotkey combo (supports `restore_focus` for Focus Guard). |
 | `type_text` | Type literal string (supports semantic `app_name`/`element` and `restore_focus`). |
+| `get_keyboard_state` | Query global Caps Lock and Num Lock state. |
+| `find_text` | Locate text on screen or inside a window via local RapidOCR and return logical coordinates. |
+| `click_text` | Locate text via local RapidOCR and click its center. |
+| `wait_for_text` | Poll until target text appears on screen or in a window. |
+| `click_mark` | Click a numbered Set-of-Mark element from the last `screenshot(som=true)`. |
+| `wait` | Wait for specified milliseconds (optionally returning a screenshot). |
 | `set_accessibility_text` | **[Non-Disruptive]** Set text directly via AT-SPI without stealing focus or moving cursor. |
 | `perform_accessibility_action`| **[Non-Disruptive]** Trigger semantic action (click, toggle) via AT-SPI without moving mouse. |
 | `launch_isolated_app` | Launch application in an isolated environment without desktop interaction conflicts. |

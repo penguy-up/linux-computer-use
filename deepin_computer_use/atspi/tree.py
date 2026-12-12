@@ -73,6 +73,67 @@ def get_active_window() -> Tuple[Optional[str], Optional[str]]:
     return None, None
 
 
+def find_window_bounds(target: str) -> Optional[Dict[str, Any]]:
+    """Find physical/screen bounding box of a window via AT-SPI2 by title or app name."""
+    target_low = (target or "").strip().lower()
+    if not HAVE_ATSPI or not target_low:
+        return None
+
+    exact_match: Optional[Dict[str, Any]] = None
+    sub_match: Optional[Dict[str, Any]] = None
+
+    try:
+        desktop = Atspi.get_desktop(0)
+        for i in range(desktop.get_child_count()):
+            app = desktop.get_child_at_index(i)
+            if not app:
+                continue
+            app_name = app.get_name() or ""
+            app_low = app_name.lower()
+            for j in range(app.get_child_count()):
+                win = app.get_child_at_index(j)
+                if not win:
+                    continue
+                win_title = win.get_name() or ""
+                title_low = win_title.lower()
+
+                is_exact = (title_low == target_low) or (app_low == target_low)
+                is_sub = (target_low in title_low) or (target_low in app_low)
+                if not is_exact and not is_sub:
+                    continue
+
+                try:
+                    comp = win.get_component_iface()
+                    if not comp:
+                        continue
+                    rect = comp.get_extents(Atspi.CoordType.SCREEN)
+                    if rect.width <= 0 or rect.height <= 0:
+                        continue
+                    info = {
+                        "app_name": app_name,
+                        "window_title": win_title,
+                        "bounds": {
+                            "x": int(rect.x),
+                            "y": int(rect.y),
+                            "width": int(rect.width),
+                            "height": int(rect.height),
+                        },
+                    }
+                    if is_exact:
+                        exact_match = info
+                        break
+                    if sub_match is None:
+                        sub_match = info
+                except Exception:
+                    continue
+            if exact_match is not None:
+                break
+    except Exception:
+        pass
+
+    return exact_match or sub_match
+
+
 def _node_to_dict(
     accessible: Any,
     current_depth: int,

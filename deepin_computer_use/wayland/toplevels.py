@@ -28,21 +28,38 @@ _ACTION_OPCODES = {
 }
 
 
+def _read_process_name(pid: Optional[int]) -> str:
+    """Read process comm name from /proc/<pid>/comm, returning '' on failure."""
+    if not pid or pid <= 0:
+        return ""
+    try:
+        with open(f"/proc/{pid}/comm", "r", encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def parse_toplevel_events(
     mgr_id: int,
     events: List[Tuple[int, int, bytes]],
+    output_names: Optional[Dict[int, str]] = None,
 ) -> Dict[int, Dict[str, Any]]:
     """Parse treeland_foreign_toplevel_manager_v3 and handle events into handle_id -> info."""
     handles: Dict[int, Dict[str, Any]] = {}
+    out_map = output_names or {}
     for oid, op, payload in events:
         if oid == mgr_id and op == 0 and len(payload) >= 4:  # toplevel(new_id)
             (hid,) = struct.unpack_from("<I", payload, 0)
             handles[hid] = {
                 "handle_id": hid,
                 "pid": None,
+                "process_name": "",
                 "title": "",
                 "app_id": "",
                 "identifier": None,
+                "outputs": [],
+                "parent_handle_id": None,
+                "parent_identifier": None,
                 "states": [],
                 "closed": False,
             }
@@ -50,17 +67,37 @@ def parse_toplevel_events(
             h = handles[oid]
             if op == 0 and len(payload) >= 4:  # pid(uint)
                 (h["pid"],) = struct.unpack_from("<I", payload, 0)
+                h["process_name"] = _read_process_name(h["pid"])
             elif op == 1:  # title(string)
                 h["title"], _ = unpack_string(payload, 0)
             elif op == 2:  # app_id(string)
                 h["app_id"], _ = unpack_string(payload, 0)
             elif op == 3 and len(payload) >= 4:  # identifier(uint)
                 (h["identifier"],) = struct.unpack_from("<I", payload, 0)
+            elif op == 4 and len(payload) >= 4:  # output_enter(object)
+                (out_oid,) = struct.unpack_from("<I", payload, 0)
+                out_label = out_map.get(out_oid, str(out_oid))
+                if out_label not in h["outputs"]:
+                    h["outputs"].append(out_label)
+            elif op == 5 and len(payload) >= 4:  # output_leave(object)
+                (out_oid,) = struct.unpack_from("<I", payload, 0)
+                out_label = out_map.get(out_oid, str(out_oid))
+                if out_label in h["outputs"]:
+                    h["outputs"].remove(out_label)
             elif op == 6:  # state(array of uint32)
                 raw_states, _ = unpack_uint_array(payload, 0)
                 h["states"] = [STATE_NAMES[s] for s in raw_states if s in STATE_NAMES]
             elif op == 8:  # closed
                 h["closed"] = True
+            elif op == 9 and len(payload) >= 4:  # parent(object, allow-null)
+                (parent_oid,) = struct.unpack_from("<I", payload, 0)
+                h["parent_handle_id"] = parent_oid if parent_oid != 0 else None
+
+    for h in handles.values():
+        phid = h.get("parent_handle_id")
+        if phid and phid in handles:
+            h["parent_identifier"] = handles[phid].get("identifier")
+
     return {hid: h for hid, h in handles.items() if not h["closed"]}
 
 
@@ -91,18 +128,39 @@ def _match_handle(handles: Dict[int, Dict[str, Any]], target: str | int) -> Opti
         if target_low in (h.get("app_id") or "").lower() or target_low in (h.get("title") or "").lower():
             return hid
 
+    # Fallback: process_name (useful when app_id is empty, e.g. WeChatAppEx)
+    for hid, h in handles.items():
+        if (h.get("process_name") or "").lower() == target_low:
+            return hid
+    for hid, h in handles.items():
+        if target_low in (h.get("process_name") or "").lower():
+            return hid
+
     return None
 
 
 def list_toplevels(socket_path: Optional[str] = None) -> List[Dict[str, Any]]:
     """List mapped toplevel windows using treeland_foreign_toplevel_manager_v3."""
     with WaylandConnection(socket_path=socket_path, timeout=2.0) as conn:
+        globals_map = conn.get_globals()
+        output_names: Dict[int, str] = {}
+        for idx in range(len(globals_map.get("wl_output", []))):
+            out_id = conn.bind("wl_output", max_version=4, index=idx)
+            if out_id is not None:
+                output_names[out_id] = f"output-{idx}"
+
         mgr_id = conn.bind("treeland_foreign_toplevel_manager_v3", max_version=2)
         if mgr_id is None:
             raise RuntimeError("treeland_foreign_toplevel_manager_v3 not advertised")
 
         events = conn.roundtrip()
-        handles = parse_toplevel_events(mgr_id, events)
+        for oid, op, payload in events:
+            if oid in output_names and op == 4:  # wl_output.name
+                name, _ = unpack_string(payload, 0)
+                if name:
+                    output_names[oid] = name
+
+        handles = parse_toplevel_events(mgr_id, events, output_names=output_names)
 
     windows: List[Dict[str, Any]] = []
     for idx, h in enumerate(handles.values()):
@@ -111,8 +169,11 @@ def list_toplevels(socket_path: Optional[str] = None) -> List[Dict[str, Any]]:
             "id": idx + 1,
             "identifier": h["identifier"],
             "pid": h["pid"],
+            "process_name": h.get("process_name") or _read_process_name(h["pid"]),
             "app_id": h["app_id"],
             "title": h["title"],
+            "outputs": h.get("outputs", []),
+            "parent_identifier": h.get("parent_identifier"),
             "states": states,
             "activated": "activated" in states,
             "maximized": "maximized" in states,

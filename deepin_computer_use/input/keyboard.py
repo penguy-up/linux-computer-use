@@ -14,6 +14,8 @@ from ..config import (
     XDOTOOL_BIN,
     wayland_env,
 )
+from ..wayland.clipboard import read_clipboard_text, write_clipboard_text
+from ..wayland.virtual_keyboard import get_virtual_keyboard
 
 # Canonical modifier normalization
 MODIFIERS_MAP = {
@@ -133,7 +135,11 @@ def _warmup_virtual_keyboard() -> None:
 
 
 def _read_clipboard() -> Optional[str]:
-    """Best-effort read of current UTF-8 Wayland clipboard contents via wl-paste."""
+    """Best-effort read of current UTF-8 Wayland clipboard contents (native first, wl-paste fallback)."""
+    try:
+        return read_clipboard_text()
+    except Exception:
+        pass
     try:
         res = subprocess.run(
             ["wl-paste", "--no-newline"],
@@ -149,7 +155,13 @@ def _read_clipboard() -> Optional[str]:
 
 
 def copy_to_clipboard(text: str) -> bool:
-    """Copy text to Wayland clipboard using wl-copy (or xclip fallback)."""
+    """Copy text to Wayland clipboard via native ext_data_control_v1 (or wl-copy / xclip fallback)."""
+    try:
+        if write_clipboard_text(text):
+            return True
+    except Exception:
+        pass
+
     env = wayland_env()
 
     wl_copy = WL_COPY_BIN or "wl-copy"
@@ -253,9 +265,16 @@ def type_text(
             if method == "clipboard":
                 raise RuntimeError("Failed to inject text via clipboard paste")
 
+        # Prefer persistent native Wayland virtual keyboard (zero fork)
+        try:
+            if get_virtual_keyboard().type_ascii(text, delay_ms=delay_ms):
+                return True
+        except Exception:
+            pass
+
         _warmup_virtual_keyboard()
 
-        # Prefer wtype
+        # Fallback: wtype
         wtype = WTYPE_BIN or "wtype"
         if wtype:
             try:
@@ -304,12 +323,19 @@ def press_key(key_combo: str, restore_focus: bool = False) -> bool:
     from ..windowing.treeland import FocusGuard
 
     with FocusGuard(restore_focus):
-        _warmup_virtual_keyboard()
         modifiers, key = parse_key_combo(key_combo)
 
+        # Prefer persistent native Wayland virtual keyboard (zero fork)
+        try:
+            if get_virtual_keyboard().press_key_combo(modifiers, key):
+                return True
+        except Exception:
+            pass
+
+        _warmup_virtual_keyboard()
         env = wayland_env()
 
-        # Prefer wtype with modifier flags
+        # Fallback: wtype with modifier flags
         wtype = WTYPE_BIN or "wtype"
         if wtype:
             cmd = [wtype]

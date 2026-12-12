@@ -319,8 +319,17 @@ def mouse_drag(
         return True
 
 
-def mouse_scroll(direction: str = "down", amount: int = 2) -> bool:
-    """Scroll wheel in given direction ('up', 'down', 'left', 'right')."""
+def mouse_scroll(
+    direction: str = "down",
+    amount: int = 2,
+    x: Optional[int] = None,
+    y: Optional[int] = None,
+) -> bool:
+    """Scroll wheel in given direction ('up', 'down', 'left', 'right'), optionally moving to (x, y) first."""
+    if x is not None and y is not None:
+        mouse_move(x, y)
+        time.sleep(0.03)
+
     d = direction.lower()
     steps = amount if d in ("up", "left") else -amount
     horizontal = d in ("left", "right")

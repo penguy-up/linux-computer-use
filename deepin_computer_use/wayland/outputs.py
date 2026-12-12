@@ -120,8 +120,12 @@ def _get_displays_via_wayland(socket_path: Optional[str] = None) -> List[Dict[st
             return []
 
         xdg_mgr_id = conn.bind("zxdg_output_manager_v1", max_version=3)
+        tl_out_mgr_id = conn.bind("treeland_output_manager_v2", max_version=1)
+        tl_uuid_mgr_id = conn.bind("treeland_output_uuid_manager_v1", max_version=1)
         out_records: Dict[int, Dict[str, Any]] = {}
         xdg_to_out: Dict[int, int] = {}
+        uuid_to_out: Dict[int, int] = {}
+        primary_uuid = ""
 
         for idx in range(len(wl_outputs)):
             out_id = conn.bind("wl_output", max_version=4, index=idx)
@@ -130,6 +134,7 @@ def _get_displays_via_wayland(socket_path: Optional[str] = None) -> List[Dict[st
             out_records[out_id] = {
                 "name": f"output-{idx}",
                 "description": "",
+                "uuid": "",
                 "x": 0,
                 "y": 0,
                 "logical_width": 0,
@@ -145,10 +150,21 @@ def _get_displays_via_wayland(socket_path: Optional[str] = None) -> List[Dict[st
                 # zxdg_output_manager_v1.get_xdg_output(id, output) op=1
                 conn.send_msg(xdg_mgr_id, 1, struct.pack("<II", xdg_id, out_id))
                 xdg_to_out[xdg_id] = out_id
+            if tl_uuid_mgr_id is not None:
+                uuid_id = conn.alloc_id()
+                # treeland_output_uuid_manager_v1.get_uuid(id, output) op=1
+                conn.send_msg(tl_uuid_mgr_id, 1, struct.pack("<II", uuid_id, out_id))
+                uuid_to_out[uuid_id] = out_id
 
         events = conn.roundtrip()
         for oid, op, payload in events:
-            if oid in out_records:
+            if tl_out_mgr_id is not None and oid == tl_out_mgr_id and op == 0:  # primary_output
+                primary_uuid, _ = unpack_string(payload, 0)
+            elif oid in uuid_to_out and op == 0:  # uuid
+                u, _ = unpack_string(payload, 0)
+                if u:
+                    out_records[uuid_to_out[oid]]["uuid"] = u
+            elif oid in out_records:
                 rec = out_records[oid]
                 if op == 0 and len(payload) >= 20:  # geometry
                     # x, y, phys_w, phys_h, subpixel, make(s), model(s), transform(i)
@@ -213,6 +229,8 @@ def _get_displays_via_wayland(socket_path: Optional[str] = None) -> List[Dict[st
         displays.append({
             "name": rec["name"],
             "description": rec["description"],
+            "uuid": rec["uuid"],
+            "is_primary": bool(primary_uuid and rec["uuid"] == primary_uuid),
             "x": rec["x"],
             "y": rec["y"],
             "logical_width": log_w,
@@ -223,6 +241,8 @@ def _get_displays_via_wayland(socket_path: Optional[str] = None) -> List[Dict[st
             "transform": transform,
             "refresh_hz": rec["refresh_hz"],
         })
+    if displays and not any(d["is_primary"] for d in displays):
+        displays[0]["is_primary"] = True
     return displays
 
 
@@ -284,6 +304,8 @@ def get_desktop_geometry(
         d["y"] + (d.get("physical_height") or d["logical_height"]) for d in valid
     )
 
+    primary_display = next((d for d in valid if d.get("is_primary")), valid[0])
+
     return {
         "origin_x": min_x,
         "origin_y": min_y,
@@ -291,7 +313,8 @@ def get_desktop_geometry(
         "logical_height": max(1, max_y - min_y),
         "physical_width": max(1, phys_max_x - min_x),
         "physical_height": max(1, phys_max_y - min_y),
-        "primary_scale": valid[0].get("scale", 1.0),
+        "primary_scale": primary_display.get("scale", 1.0),
+        "primary_output": primary_display.get("name", ""),
         "displays": valid,
     }
 

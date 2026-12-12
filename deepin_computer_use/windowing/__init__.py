@@ -1,5 +1,6 @@
 """Treeland window management for Deepin."""
 
+from .launcher import open_app
 from .treeland import (
     FocusGuard,
     close_window,
@@ -12,6 +13,7 @@ from .treeland import (
 
 __all__ = [
     "FocusGuard",
+    "open_app",
     "get_active_window",
     "list_windows",
     "focus_window",

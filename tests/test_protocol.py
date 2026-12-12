@@ -58,6 +58,8 @@ def test_tools_list():
     assert "press_key" in tool_names
     assert "type_text" in tool_names
     assert "mouse_click" in tool_names
+    assert "open_app" in tool_names
+    assert "wait" in tool_names
     assert "release_all_buttons" in tool_names
     assert "doctor" in tool_names
 
@@ -243,3 +245,80 @@ def test_stdio_server_error_codes(monkeypatch):
     assert responses[1]["id"] is None
     assert responses[2]["error"]["code"] == -32603
     assert responses[2]["id"] == 99
+
+
+def test_wait_and_open_app_and_click_with_image_coords(monkeypatch):
+    monkeypatch.setattr("deepin_computer_use.server.map_image_to_logical", lambda x, y: (x * 2, y * 2))
+    clicked = []
+    monkeypatch.setattr("deepin_computer_use.server.mouse_click", lambda x, y, btn, cnt, rc: clicked.append((x, y, btn, cnt, rc)) or True)
+    fake_b64 = base64.b64encode(b"shot").decode("ascii")
+    monkeypatch.setattr(
+        "deepin_computer_use.server.capture_screenshot",
+        lambda **kwargs: {
+            "mime_type": "image/png",
+            "data_url": f"data:image/png;base64,{fake_b64}",
+            "base64_data": fake_b64,
+            "width": 1706,
+            "height": 1066,
+            "coordinate_width": 2560,
+            "coordinate_height": 1600,
+            "scale": 0.6664,
+            "resized": True,
+            "bytes": 4,
+            "original_bytes": 10,
+            "format": "png",
+            "quality": None,
+            "timestamp": 1.0,
+        },
+    )
+    monkeypatch.setattr(
+        "deepin_computer_use.server.open_app",
+        lambda app, args=None, wait_for_window=True, timeout_s=8.0: {
+            "success": True,
+            "action": "launched",
+            "app": app,
+        },
+    )
+
+    server = MCPServer()
+
+    # mouse_click with coordinate_space="image" and return_screenshot=True
+    click_resp = asyncio.run(
+        server.handle_request({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "mouse_click",
+                "arguments": {"x": 100, "y": 200, "coordinate_space": "image", "wait_ms": 0, "return_screenshot": True},
+            },
+        })
+    )
+    assert not click_resp["result"]["isError"]
+    assert clicked == [(200, 400, "left", 1, False)]
+    assert len(click_resp["result"]["content"]) == 3
+    assert click_resp["result"]["content"][1]["type"] == "image"
+
+    # wait tool
+    wait_resp = asyncio.run(
+        server.handle_request({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {"name": "wait", "arguments": {"ms": 0, "return_screenshot": True}},
+        })
+    )
+    assert not wait_resp["result"]["isError"]
+    assert wait_resp["result"]["content"][1]["type"] == "image"
+
+    # open_app tool
+    open_resp = asyncio.run(
+        server.handle_request({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {"name": "open_app", "arguments": {"app": "wechat"}},
+        })
+    )
+    assert not open_resp["result"]["isError"]
+    assert json.loads(open_resp["result"]["content"][0]["text"])["action"] == "launched"

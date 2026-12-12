@@ -143,25 +143,76 @@ def doctor_report() -> Dict[str, Any]:
         "detail": atspi_detail,
     })
 
+    # 7b. Local OCR Engine (RapidOCR)
+    try:
+        from .vision.ocr import is_ocr_available
+
+        ocr_ok, ocr_detail = is_ocr_available()
+        ocr_check: Dict[str, Any] = {
+            "component": "Local OCR Engine (RapidOCR)",
+            "status": "PASS" if ocr_ok else "WARN",
+            "detail": ocr_detail,
+        }
+        if not ocr_ok:
+            ocr_check["recommendation"] = "Install optional OCR extras (`pip install rapidocr-onnxruntime numpy`) for find_text/click_text/SoM."
+        checks.append(ocr_check)
+    except Exception as e:
+        checks.append({
+            "component": "Local OCR Engine (RapidOCR)",
+            "status": "WARN",
+            "detail": f"Check failed: {e}",
+        })
+
     # 8. Native Treeland / Wayland Protocols
     try:
+        from .wayland.capture import is_dmabuf_capture_available, is_window_copy_capture_safe
         from .wayland.client import probe_protocols
         from .wayland.outputs import get_displays
 
         protos = probe_protocols()
         has_copy = "ext_image_copy_capture_manager_v1" in protos
+        has_dmabuf_proto = "zwp_linux_dmabuf_v1" in protos
         has_tl_v3 = "treeland_foreign_toplevel_manager_v3" in protos
         has_xdg_out = "zxdg_output_manager_v1" in protos
 
-        checks.append({
-            "component": "Background Window Capture (ext_image_copy_capture_v1)",
-            "status": "PASS" if has_copy else "WARN",
-            "detail": (
-                f"v{protos['ext_image_copy_capture_manager_v1']} ready"
-                if has_copy
-                else "Not advertised (falling back to grim)"
-            ),
-        })
+        if has_copy:
+            copy_safe, copy_reason = is_window_copy_capture_safe()
+            dmabuf_ok, dmabuf_detail = is_dmabuf_capture_available()
+            if not copy_safe:
+                copy_check: Dict[str, Any] = {
+                    "component": "Background Window Capture (ext_image_copy_capture_v1)",
+                    "status": "WARN",
+                    "detail": f"v{protos['ext_image_copy_capture_manager_v1']} advertised, but disabled by safety guard ({copy_reason})",
+                    "recommendation": "Auto-falling back to safe grim window crop. Upgrade Treeland to >= 0.12.4.",
+                }
+            elif has_dmabuf_proto and dmabuf_ok:
+                copy_check = {
+                    "component": "Background Window Capture (ext_image_copy_capture_v1)",
+                    "status": "PASS",
+                    "detail": f"v{protos['ext_image_copy_capture_manager_v1']} ready (SHM + DMA-BUF via {dmabuf_detail})",
+                }
+            else:
+                missing_reason = (
+                    "zwp_linux_dmabuf_v1 not advertised"
+                    if not has_dmabuf_proto
+                    else dmabuf_detail
+                )
+                copy_check = {
+                    "component": "Background Window Capture (ext_image_copy_capture_v1)",
+                    "status": "WARN",
+                    "detail": (
+                        f"v{protos['ext_image_copy_capture_manager_v1']} SHM-only; "
+                        f"window capture on Treeland >= 0.12.4 requires DMA-BUF ({missing_reason})"
+                    ),
+                    "recommendation": "Ensure libgbm.so.1 is installed and user is in the 'render' group for /dev/dri/renderD*.",
+                }
+            checks.append(copy_check)
+        else:
+            checks.append({
+                "component": "Background Window Capture (ext_image_copy_capture_v1)",
+                "status": "WARN",
+                "detail": "Not advertised (falling back to grim)",
+            })
         checks.append({
             "component": "Treeland Toplevel v3 (treeland_foreign_toplevel_manager_v3)",
             "status": "PASS" if has_tl_v3 else "WARN",
@@ -174,7 +225,8 @@ def doctor_report() -> Dict[str, Any]:
         displays = get_displays()
         if displays:
             disp_summary = ", ".join(
-                f"{d['name']} ({d['logical_width']}x{d['logical_height']}@{d['scale']}x)"
+                f"{d['name']}{' [primary]' if d.get('is_primary') else ''} "
+                f"({d['logical_width']}x{d['logical_height']}@{d['scale']}x)"
                 for d in displays
             )
             checks.append({
@@ -182,6 +234,72 @@ def doctor_report() -> Dict[str, Any]:
                 "status": "PASS" if has_xdg_out else "WARN",
                 "detail": disp_summary,
             })
+
+        # Workspaces & Compositor Actions
+        has_ws = "ext_workspace_manager_v1" in protos
+        has_act = "treeland_compositor_action_v1" in protos
+        if has_ws:
+            try:
+                from .wayland.workspaces import list_workspaces
+
+                ws_list = list_workspaces()
+                active_ws = next((w["name"] for w in ws_list if w.get("active")), "none")
+                ws_detail = f"{len(ws_list)} workspaces (active: {active_ws})"
+                if has_act:
+                    ws_detail += ", compositor actions ready"
+                checks.append({
+                    "component": "Workspaces & Compositor Actions (ext_workspace_v1)",
+                    "status": "PASS",
+                    "detail": ws_detail,
+                })
+            except Exception as ws_exc:
+                checks.append({
+                    "component": "Workspaces & Compositor Actions (ext_workspace_v1)",
+                    "status": "WARN",
+                    "detail": f"Advertised but query failed: {ws_exc}",
+                })
+        else:
+            checks.append({
+                "component": "Workspaces & Compositor Actions (ext_workspace_v1)",
+                "status": "WARN",
+                "detail": "Not advertised",
+            })
+
+        # Keyboard Lock State (Caps Lock / Num Lock)
+        if "treeland_keyboard_state_notify_manager_v1" in protos:
+            try:
+                from .wayland.input_state import get_keyboard_lock_state
+
+                ks = get_keyboard_lock_state()
+                caps = ks.get("caps_lock")
+                num = ks.get("num_lock")
+                caps_str = "ON" if caps else ("OFF" if caps is False else "UNKNOWN")
+                num_str = "ON" if num else ("OFF" if num is False else "UNKNOWN")
+                k_check: Dict[str, Any] = {
+                    "component": "Keyboard Lock State (treeland_keyboard_state_notify_v1)",
+                    "status": "WARN" if caps else "PASS",
+                    "detail": f"Caps Lock: {caps_str}, Num Lock: {num_str}",
+                }
+                if caps:
+                    k_check["recommendation"] = "Caps Lock is ON; ASCII key injection may produce inverted case."
+                checks.append(k_check)
+            except Exception as ks_exc:
+                checks.append({
+                    "component": "Keyboard Lock State (treeland_keyboard_state_notify_v1)",
+                    "status": "WARN",
+                    "detail": f"Advertised but query failed: {ks_exc}",
+                })
+
+        has_vk = "zwp_virtual_keyboard_manager_v1" in protos
+        has_dc = "ext_data_control_manager_v1" in protos or "zwlr_data_control_manager_v1" in protos
+        checks.append({
+            "component": "Native Input & Clipboard (virtual_keyboard / ext_data_control)",
+            "status": "PASS" if (has_vk and has_dc) else "WARN",
+            "detail": (
+                f"virtual_keyboard={'ready' if has_vk else 'missing'}, "
+                f"data_control={'ext_v1' if 'ext_data_control_manager_v1' in protos else ('zwlr_v2' if 'zwlr_data_control_manager_v1' in protos else 'missing')}"
+            ),
+        })
     except Exception as e:
         checks.append({
             "component": "Native Wayland Protocols",

@@ -72,6 +72,7 @@ class WaylandConnection:
         self.timeout = timeout
         self._sock: Optional[socket.socket] = None
         self._buf = b""
+        self._recv_fds: List[int] = []
         self._next_id = 2  # 1 is always wl_display
         self._registry_id: Optional[int] = None
         self._globals: Optional[Dict[str, List[Tuple[int, int]]]] = None
@@ -92,6 +93,18 @@ class WaylandConnection:
             except OSError:
                 pass
             self._sock = None
+        for fd in self._recv_fds:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self._recv_fds.clear()
+
+    def pop_received_fd(self) -> Optional[int]:
+        """Pop the oldest file descriptor received via SCM_RIGHTS, or None."""
+        if not self._recv_fds:
+            return None
+        return self._recv_fds.pop(0)
 
     def __enter__(self) -> "WaylandConnection":
         return self.connect()
@@ -162,7 +175,15 @@ class WaylandConnection:
                 if stop_fn(oid, op, payload):
                     return events
 
-            chunk = self._sock.recv(65536)
+            if hasattr(self._sock, "recvmsg"):
+                chunk, ancdata, _flags, _addr = self._sock.recvmsg(65536, socket.CMSG_SPACE(64 * 4))
+                for cmsg_level, cmsg_type, cmsg_data in ancdata:
+                    if cmsg_level == socket.SOL_SOCKET and cmsg_type == socket.SCM_RIGHTS:
+                        usable = len(cmsg_data) - (len(cmsg_data) % 4)
+                        if usable > 0:
+                            self._recv_fds.extend(struct.unpack(f"<{usable // 4}i", cmsg_data[:usable]))
+            else:
+                chunk = self._sock.recv(65536)
             if not chunk:
                 return events
             self._buf += chunk

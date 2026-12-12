@@ -52,7 +52,11 @@ def _resolve_window(target: str) -> Tuple[Optional[str], Optional[str]]:
     if not target_low:
         return None, None
     for win in list_windows():
-        if target_low in win["app_id"].lower() or target_low in win["title"].lower():
+        if (
+            target_low in win["app_id"].lower()
+            or target_low in win["title"].lower()
+            or target_low in (win.get("process_name") or "").lower()
+        ):
             return win["app_id"], win["title"]
     return None, None
 
