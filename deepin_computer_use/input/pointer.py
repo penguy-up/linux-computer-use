@@ -9,6 +9,7 @@ import time
 from typing import Optional, Tuple
 
 from ..config import XDOTOOL_BIN, wayland_env
+from ..wayland.virtual_pointer import get_virtual_pointer
 from .uinput_device import UInputPointer
 
 # Global singleton instance for pointer device
@@ -25,8 +26,9 @@ class CursorGuard:
     records that position before an action (click, drag, etc.) and restores it upon exit.
     """
 
-    def __init__(self, enabled: bool = True):
+    def __init__(self, enabled: bool = True, socket_path: Optional[str] = None):
         self.enabled = enabled
+        self.socket_path = socket_path
         self.orig_x: Optional[int] = None
         self.orig_y: Optional[int] = None
 
@@ -42,7 +44,10 @@ class CursorGuard:
         if self.enabled and self.orig_x is not None and self.orig_y is not None:
             try:
                 time.sleep(0.01)
-                mouse_move(self.orig_x, self.orig_y)
+                if self.socket_path:
+                    mouse_move(self.orig_x, self.orig_y, socket_path=self.socket_path)
+                else:
+                    mouse_move(self.orig_x, self.orig_y)
             except Exception:
                 pass
 
@@ -124,14 +129,38 @@ def get_uinput_pointer(width: Optional[int] = None, height: Optional[int] = None
     return _uinput_pointer
 
 
+def _get_isolated_extent(
+    socket_path: str,
+    screen_width: Optional[int] = None,
+    screen_height: Optional[int] = None,
+) -> Tuple[int, int]:
+    """Resolve (width, height) extent for an isolated Wayland desktop."""
+    if screen_width and screen_height:
+        return int(screen_width), int(screen_height)
+    try:
+        from ..wayland.outputs import get_desktop_geometry
+        geom = get_desktop_geometry(socket_path=socket_path)
+        return int(geom.get("logical_width", 1280)), int(geom.get("logical_height", 720))
+    except Exception:
+        return int(screen_width or 1280), int(screen_height or 720)
+
+
 def mouse_move(
     x: int,
     y: int,
     screen_width: Optional[int] = None,
     screen_height: Optional[int] = None,
+    socket_path: Optional[str] = None,
 ) -> bool:
     """Move cursor to (x, y) coordinates."""
     global _last_cursor_x, _last_cursor_y
+
+    if socket_path is not None:
+        xe, ye = _get_isolated_extent(socket_path, screen_width, screen_height)
+        get_virtual_pointer(socket_path=socket_path).move_to(x, y, xe, ye)
+        _last_cursor_x = x
+        _last_cursor_y = y
+        return True
 
     # 1. Try uinput absolute pointer
     ptr = get_uinput_pointer(width=screen_width, height=screen_height)
@@ -172,9 +201,13 @@ def mouse_move(
     raise RuntimeError(f"Failed to move mouse to ({x}, {y}): no working mouse injection backend available")
 
 
-def mouse_down(button: str = "left") -> bool:
+def mouse_down(button: str = "left", socket_path: Optional[str] = None) -> bool:
     """Press down a mouse button."""
     global _held_buttons
+    if socket_path is not None:
+        get_virtual_pointer(socket_path=socket_path).button_down(button)
+        _held_buttons.add(button)
+        return True
     ptr = get_uinput_pointer()
     if ptr:
         try:
@@ -198,9 +231,13 @@ def mouse_down(button: str = "left") -> bool:
     raise RuntimeError(f"Failed to press mouse button '{button}': no working mouse injection backend available")
 
 
-def mouse_up(button: str = "left") -> bool:
+def mouse_up(button: str = "left", socket_path: Optional[str] = None) -> bool:
     """Release a mouse button."""
     global _held_buttons
+    if socket_path is not None:
+        get_virtual_pointer(socket_path=socket_path).button_up(button)
+        _held_buttons.discard(button)
+        return True
     ptr = get_uinput_pointer()
     if ptr:
         try:
@@ -229,6 +266,7 @@ def mouse_click(
     button: str = "left",
     count: int = 1,
     restore_cursor: bool = False,
+    socket_path: Optional[str] = None,
 ) -> bool:
     """Move (optionally) and click the mouse button.
     
@@ -238,11 +276,20 @@ def mouse_click(
         button: Mouse button ('left', 'right', 'middle').
         count: Number of clicks (1 for single, 2 for double, 3 for triple).
         restore_cursor: If True, snap cursor back to original position after clicking (Cursor Guard).
+        socket_path: Optional isolated Wayland socket path (never falls back to host uinput).
     """
-    with CursorGuard(restore_cursor):
+    guard = CursorGuard(restore_cursor, socket_path=socket_path) if socket_path else CursorGuard(restore_cursor)
+    with guard:
         if x is not None and y is not None:
-            mouse_move(x, y)
+            if socket_path:
+                mouse_move(x, y, socket_path=socket_path)
+            else:
+                mouse_move(x, y)
             time.sleep(0.05)
+
+        if socket_path is not None:
+            get_virtual_pointer(socket_path=socket_path).click(button=button, count=count)
+            return True
 
         ptr = get_uinput_pointer()
         if ptr:
@@ -287,6 +334,7 @@ def mouse_drag(
     steps: int = 10,
     delay_ms: int = 20,
     restore_cursor: bool = False,
+    socket_path: Optional[str] = None,
 ) -> bool:
     """Drag from (start_x, start_y) to (end_x, end_y).
     
@@ -299,23 +347,37 @@ def mouse_drag(
         steps: Number of intermediate interpolation steps.
         delay_ms: Milliseconds delay between steps.
         restore_cursor: If True, snap cursor back to start coordinate after drag completes.
+        socket_path: Optional isolated Wayland socket path.
     """
-    with CursorGuard(restore_cursor):
-        mouse_move(start_x, start_y)
+    guard = CursorGuard(restore_cursor, socket_path=socket_path) if socket_path else CursorGuard(restore_cursor)
+    with guard:
+        if socket_path:
+            mouse_move(start_x, start_y, socket_path=socket_path)
+        else:
+            mouse_move(start_x, start_y)
         time.sleep(0.05)
-        mouse_down(button)
+        if socket_path:
+            mouse_down(button, socket_path=socket_path)
+        else:
+            mouse_down(button)
         try:
             time.sleep(0.05)
 
             for i in range(1, steps + 1):
                 cur_x = int(start_x + (end_x - start_x) * (i / float(steps)))
                 cur_y = int(start_y + (end_y - start_y) * (i / float(steps)))
-                mouse_move(cur_x, cur_y)
+                if socket_path:
+                    mouse_move(cur_x, cur_y, socket_path=socket_path)
+                else:
+                    mouse_move(cur_x, cur_y)
                 time.sleep(delay_ms / 1000.0)
 
             time.sleep(0.05)
         finally:
-            mouse_up(button)
+            if socket_path:
+                mouse_up(button, socket_path=socket_path)
+            else:
+                mouse_up(button)
         return True
 
 
@@ -324,15 +386,23 @@ def mouse_scroll(
     amount: int = 2,
     x: Optional[int] = None,
     y: Optional[int] = None,
+    socket_path: Optional[str] = None,
 ) -> bool:
     """Scroll wheel in given direction ('up', 'down', 'left', 'right'), optionally moving to (x, y) first."""
     if x is not None and y is not None:
-        mouse_move(x, y)
+        if socket_path:
+            mouse_move(x, y, socket_path=socket_path)
+        else:
+            mouse_move(x, y)
         time.sleep(0.03)
 
     d = direction.lower()
     steps = amount if d in ("up", "left") else -amount
     horizontal = d in ("left", "right")
+
+    if socket_path is not None:
+        get_virtual_pointer(socket_path=socket_path).scroll(steps=steps, horizontal=horizontal)
+        return True
 
     ptr = get_uinput_pointer()
     if ptr:

@@ -3,8 +3,10 @@
 from .ocr import (
     clear_ocr_cache,
     click_text,
+    compute_frame_dhash,
     extract_text_boxes,
     find_text_on_screen,
+    hamming_distance,
     is_ocr_available,
     wait_for_text,
 )
@@ -18,6 +20,8 @@ from .som import (
 __all__ = [
     "is_ocr_available",
     "clear_ocr_cache",
+    "compute_frame_dhash",
+    "hamming_distance",
     "extract_text_boxes",
     "find_text_on_screen",
     "click_text",

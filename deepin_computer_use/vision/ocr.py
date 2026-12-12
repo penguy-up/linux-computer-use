@@ -16,9 +16,32 @@ from PIL import Image
 
 _ocr_engine: Any = None
 _ocr_lock = threading.Lock()
-_ocr_cache: OrderedDict[Tuple[bytes, int, float], List[Dict[str, Any]]] = OrderedDict()
+# Cache key: (frame_sig, max_side, round(min_confidence, 3))
+# Cache value: (dhash, (orig_w, orig_h), boxes)
+_ocr_cache: OrderedDict[Tuple[bytes, int, float], Tuple[int, Tuple[int, int], List[Dict[str, Any]]]] = OrderedDict()
 _ocr_cache_lock = threading.Lock()
-_OCR_CACHE_MAX_ITEMS = 4
+_OCR_CACHE_MAX_ITEMS = 8
+
+
+def compute_frame_dhash(image: Image.Image) -> int:
+    """Compute a 64-bit difference hash (dHash) for fast perceptual frame comparison."""
+    small = image.convert("L").resize((9, 8), Image.Resampling.BILINEAR)
+    get_data = getattr(small, "get_flattened_data", small.getdata)
+    pixels = list(get_data())
+    bits = 0
+    bit_idx = 0
+    for y in range(8):
+        row = y * 9
+        for x in range(8):
+            if pixels[row + x] > pixels[row + x + 1]:
+                bits |= 1 << bit_idx
+            bit_idx += 1
+    return bits
+
+
+def hamming_distance(a: int, b: int) -> int:
+    """Return Hamming distance between two 64-bit integer hashes."""
+    return (a ^ b).bit_count()
 
 
 def clear_ocr_cache() -> None:
@@ -66,6 +89,7 @@ def extract_text_boxes(
     image: Image.Image,
     min_confidence: float = 0.5,
     max_side: int = 1280,
+    perceptual_threshold: int = 2,
 ) -> List[Dict[str, Any]]:
     """Run local OCR on a PIL Image and return text boxes in image pixel coordinates."""
     import numpy as np
@@ -87,13 +111,24 @@ def extract_text_boxes(
         inv_scale_x = orig_w / float(new_w)
         inv_scale_y = orig_h / float(new_h)
 
+    conf_key = round(float(min_confidence), 3)
     frame_sig = hashlib.blake2b(work_img.tobytes(), digest_size=16).digest()
-    cache_key = (frame_sig, max_side, round(float(min_confidence), 3))
+    cache_key = (frame_sig, max_side, conf_key)
+    frame_dhash = compute_frame_dhash(work_img)
+    orig_size = (orig_w, orig_h)
+
     with _ocr_cache_lock:
         cached = _ocr_cache.get(cache_key)
         if cached is not None:
             _ocr_cache.move_to_end(cache_key)
-            return [dict(b) for b in cached]
+            return [dict(b) for b in cached[2]]
+
+        if perceptual_threshold > 0:
+            for c_key, (c_dhash, c_size, c_boxes) in reversed(list(_ocr_cache.items())):
+                if c_key[1] == max_side and c_key[2] == conf_key and c_size == orig_size:
+                    if hamming_distance(frame_dhash, c_dhash) <= perceptual_threshold:
+                        _ocr_cache.move_to_end(c_key)
+                        return [dict(b) for b in c_boxes]
 
     engine = _get_ocr_engine()
     arr = np.array(work_img)
@@ -130,7 +165,7 @@ def extract_text_boxes(
 
     boxes.sort(key=lambda b: (b["y"] // 16, b["x"]))
     with _ocr_cache_lock:
-        _ocr_cache[cache_key] = [dict(b) for b in boxes]
+        _ocr_cache[cache_key] = (frame_dhash, orig_size, [dict(b) for b in boxes])
         while len(_ocr_cache) > _OCR_CACHE_MAX_ITEMS:
             _ocr_cache.popitem(last=False)
     return boxes

@@ -389,28 +389,31 @@ class WaylandVirtualKeyboard:
             self._reset()
 
 
-_vk_instance: Optional[WaylandVirtualKeyboard] = None
+_vk_instances: Dict[Optional[str], WaylandVirtualKeyboard] = {}
 _vk_lock = threading.Lock()
 
 
 def get_virtual_keyboard(socket_path: Optional[str] = None) -> WaylandVirtualKeyboard:
-    """Get or create the singleton WaylandVirtualKeyboard instance."""
-    global _vk_instance
+    """Get or create a per-socket WaylandVirtualKeyboard instance."""
     with _vk_lock:
-        if _vk_instance is None or (socket_path and _vk_instance.socket_path != socket_path):
-            if _vk_instance is not None:
-                _vk_instance.close()
-            _vk_instance = WaylandVirtualKeyboard(socket_path=socket_path)
-        return _vk_instance
+        inst = _vk_instances.get(socket_path)
+        if inst is None:
+            inst = WaylandVirtualKeyboard(socket_path=socket_path)
+            _vk_instances[socket_path] = inst
+        return inst
 
 
-def close_virtual_keyboard() -> None:
-    """Shut down the global WaylandVirtualKeyboard instance."""
-    global _vk_instance
+def close_virtual_keyboard(socket_path: Optional[str] = None) -> None:
+    """Shut down cached WaylandVirtualKeyboard instance(s)."""
     with _vk_lock:
-        if _vk_instance is not None:
-            _vk_instance.close()
-            _vk_instance = None
+        if socket_path is not None:
+            inst = _vk_instances.pop(socket_path, None)
+            if inst is not None:
+                inst.close()
+        else:
+            for inst in _vk_instances.values():
+                inst.close()
+            _vk_instances.clear()
 
 
 atexit.register(close_virtual_keyboard)

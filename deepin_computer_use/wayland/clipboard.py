@@ -207,35 +207,38 @@ class WaylandClipboardOwner:
             self._reset_locked()
 
 
-_clipboard_owner: Optional[WaylandClipboardOwner] = None
+_clipboard_owners: Dict[Optional[str], WaylandClipboardOwner] = {}
 _clipboard_owner_lock = threading.Lock()
 
 
 def write_clipboard_text(text: str, socket_path: Optional[str] = None) -> bool:
     """Write UTF-8 text to Wayland clipboard via persistent ext_data_control_v1 owner."""
-    global _clipboard_owner
     try:
         with _clipboard_owner_lock:
-            if _clipboard_owner is None or (socket_path and _clipboard_owner.socket_path != socket_path):
-                if _clipboard_owner is not None:
-                    _clipboard_owner.close()
-                _clipboard_owner = WaylandClipboardOwner(socket_path=socket_path)
-            return _clipboard_owner.set_text(text)
+            owner = _clipboard_owners.get(socket_path)
+            if owner is None:
+                owner = WaylandClipboardOwner(socket_path=socket_path)
+                _clipboard_owners[socket_path] = owner
+            return owner.set_text(text)
     except Exception:
         with _clipboard_owner_lock:
-            if _clipboard_owner is not None:
-                _clipboard_owner.close()
-                _clipboard_owner = None
+            owner = _clipboard_owners.pop(socket_path, None)
+            if owner is not None:
+                owner.close()
         return False
 
 
-def close_clipboard_owner() -> None:
-    """Shut down the global Wayland clipboard owner."""
-    global _clipboard_owner
+def close_clipboard_owner(socket_path: Optional[str] = None) -> None:
+    """Shut down cached Wayland clipboard owner(s)."""
     with _clipboard_owner_lock:
-        if _clipboard_owner is not None:
-            _clipboard_owner.close()
-            _clipboard_owner = None
+        if socket_path is not None:
+            owner = _clipboard_owners.pop(socket_path, None)
+            if owner is not None:
+                owner.close()
+        else:
+            for owner in _clipboard_owners.values():
+                owner.close()
+            _clipboard_owners.clear()
 
 
 atexit.register(close_clipboard_owner)

@@ -134,16 +134,17 @@ def _warmup_virtual_keyboard() -> None:
             pass
 
 
-def _read_clipboard() -> Optional[str]:
+def _read_clipboard(socket_path: Optional[str] = None) -> Optional[str]:
     """Best-effort read of current UTF-8 Wayland clipboard contents (native first, wl-paste fallback)."""
     try:
-        return read_clipboard_text()
+        return read_clipboard_text(socket_path=socket_path) if socket_path else read_clipboard_text()
     except Exception:
         pass
     try:
+        env = wayland_env(socket_path=socket_path) if socket_path else wayland_env()
         res = subprocess.run(
             ["wl-paste", "--no-newline"],
-            env=wayland_env(),
+            env=env,
             capture_output=True,
             timeout=1,
         )
@@ -154,15 +155,16 @@ def _read_clipboard() -> Optional[str]:
     return None
 
 
-def copy_to_clipboard(text: str) -> bool:
+def copy_to_clipboard(text: str, socket_path: Optional[str] = None) -> bool:
     """Copy text to Wayland clipboard via native ext_data_control_v1 (or wl-copy / xclip fallback)."""
     try:
-        if write_clipboard_text(text):
+        ok = write_clipboard_text(text, socket_path=socket_path) if socket_path else write_clipboard_text(text)
+        if ok:
             return True
     except Exception:
         pass
 
-    env = wayland_env()
+    env = wayland_env(socket_path=socket_path) if socket_path else wayland_env()
 
     wl_copy = WL_COPY_BIN or "wl-copy"
     try:
@@ -179,6 +181,9 @@ def copy_to_clipboard(text: str) -> bool:
             return True
     except Exception:
         pass
+
+    if socket_path is not None:
+        return False
 
     try:
         res = subprocess.run(
@@ -209,6 +214,7 @@ def type_text(
     app_name: Optional[str] = None,
     element: Optional[str] = None,
     restore_focus: bool = False,
+    socket_path: Optional[str] = None,
 ) -> bool:
     """Type literal text using semantic AT-SPI, Wayland virtual keyboard, or clipboard paste.
     
@@ -219,6 +225,7 @@ def type_text(
         app_name: Optional application name for non-disruptive AT-SPI semantic typing.
         element: Optional accessible element selector for non-disruptive AT-SPI semantic typing.
         restore_focus: If True, snap active window focus back to user's window after typing.
+        socket_path: Optional isolated Wayland socket path.
     """
     if not text:
         return True
@@ -226,8 +233,8 @@ def type_text(
     if method == "atspi" and not (app_name and element):
         raise ValueError("method='atspi' requires both 'app_name' and 'element'")
 
-    # 1. Semantic AT-SPI non-disruptive path
-    if app_name and element:
+    # 1. Semantic AT-SPI non-disruptive path (host desktop only)
+    if socket_path is None and app_name and element:
         try:
             from ..atspi.tree import set_element_value
             if set_element_value(app_name, element, text):
@@ -238,8 +245,9 @@ def type_text(
             raise RuntimeError(f"Failed to set text via AT-SPI on element '{element}' in '{app_name}'")
 
     from ..windowing.treeland import FocusGuard
-    with FocusGuard(restore_focus):
-        env = wayland_env()
+    guard = FocusGuard(restore_focus, socket_path=socket_path) if socket_path else FocusGuard(restore_focus)
+    with guard:
+        env = wayland_env(socket_path=socket_path) if socket_path else wayland_env()
 
         use_clipboard = False
         if method == "clipboard":
@@ -250,29 +258,38 @@ def type_text(
                 use_clipboard = True
 
         if use_clipboard:
-            prev_clip = _read_clipboard()
-            if copy_to_clipboard(text):
+            prev_clip = _read_clipboard(socket_path=socket_path) if socket_path else _read_clipboard()
+            copied = copy_to_clipboard(text, socket_path=socket_path) if socket_path else copy_to_clipboard(text)
+            if copied:
                 try:
                     time.sleep(0.02)
-                    press_key("Ctrl+V")
+                    if socket_path:
+                        press_key("Ctrl+V", socket_path=socket_path)
+                    else:
+                        press_key("Ctrl+V")
                     return True
                 except Exception:
                     pass
                 finally:
                     if prev_clip is not None:
                         time.sleep(0.05)
-                        copy_to_clipboard(prev_clip)
+                        if socket_path:
+                            copy_to_clipboard(prev_clip, socket_path=socket_path)
+                        else:
+                            copy_to_clipboard(prev_clip)
             if method == "clipboard":
                 raise RuntimeError("Failed to inject text via clipboard paste")
 
         # Prefer persistent native Wayland virtual keyboard (zero fork)
         try:
-            if get_virtual_keyboard().type_ascii(text, delay_ms=delay_ms):
+            vk = get_virtual_keyboard(socket_path=socket_path) if socket_path else get_virtual_keyboard()
+            if vk.type_ascii(text, delay_ms=delay_ms):
                 return True
         except Exception:
             pass
 
-        _warmup_virtual_keyboard()
+        if socket_path is None:
+            _warmup_virtual_keyboard()
 
         # Fallback: wtype
         wtype = WTYPE_BIN or "wtype"
@@ -299,41 +316,46 @@ def type_text(
             except Exception:
                 pass
 
-        # Fallback: xdotool type (for XWayland active windows)
-        xdotool = XDOTOOL_BIN or "xdotool"
-        if xdotool:
-            try:
-                cmd = [xdotool, "type", "--delay", str(delay_ms), text]
-                res = subprocess.run(cmd, env=env, capture_output=True, timeout=10)
-                if res.returncode == 0:
-                    return True
-            except Exception:
-                pass
+        if socket_path is None:
+            # Fallback: xdotool type (for XWayland active windows)
+            xdotool = XDOTOOL_BIN or "xdotool"
+            if xdotool:
+                try:
+                    cmd = [xdotool, "type", "--delay", str(delay_ms), text]
+                    res = subprocess.run(cmd, env=env, capture_output=True, timeout=10)
+                    if res.returncode == 0:
+                        return True
+                except Exception:
+                    pass
 
     raise RuntimeError("Failed to type text: no working Wayland virtual keyboard, AT-SPI, or clipboard found")
 
 
-def press_key(key_combo: str, restore_focus: bool = False) -> bool:
+def press_key(key_combo: str, restore_focus: bool = False, socket_path: Optional[str] = None) -> bool:
     """Press a key or key combination (e.g. 'Ctrl+C', 'Super', 'Return').
     
     Args:
         key_combo: The key combination string.
         restore_focus: If True, snap window focus back to user's active window after key press.
+        socket_path: Optional isolated Wayland socket path.
     """
     from ..windowing.treeland import FocusGuard
 
-    with FocusGuard(restore_focus):
+    guard = FocusGuard(restore_focus, socket_path=socket_path) if socket_path else FocusGuard(restore_focus)
+    with guard:
         modifiers, key = parse_key_combo(key_combo)
 
         # Prefer persistent native Wayland virtual keyboard (zero fork)
         try:
-            if get_virtual_keyboard().press_key_combo(modifiers, key):
+            vk = get_virtual_keyboard(socket_path=socket_path) if socket_path else get_virtual_keyboard()
+            if vk.press_key_combo(modifiers, key):
                 return True
         except Exception:
             pass
 
-        _warmup_virtual_keyboard()
-        env = wayland_env()
+        if socket_path is None:
+            _warmup_virtual_keyboard()
+        env = wayland_env(socket_path=socket_path) if socket_path else wayland_env()
 
         # Fallback: wtype with modifier flags
         wtype = WTYPE_BIN or "wtype"
@@ -353,25 +375,26 @@ def press_key(key_combo: str, restore_focus: bool = False) -> bool:
             except Exception:
                 pass
 
-        # Fallback: xdotool key
-        xdotool = XDOTOOL_BIN or "xdotool"
-        if xdotool:
-            try:
-                x_mods = []
-                for m in modifiers:
-                    if m == "logo":
-                        x_mods.append("Super")
-                    elif m == "ctrl":
-                        x_mods.append("ctrl")
-                    elif m == "alt":
-                        x_mods.append("alt")
-                    elif m == "shift":
-                        x_mods.append("shift")
-                chord = "+".join(x_mods + [key]) if x_mods else key
-                res = subprocess.run([xdotool, "key", chord], env=env, capture_output=True, timeout=5)
-                if res.returncode == 0:
-                    return True
-            except Exception:
-                pass
+        if socket_path is None:
+            # Fallback: xdotool key
+            xdotool = XDOTOOL_BIN or "xdotool"
+            if xdotool:
+                try:
+                    x_mods = []
+                    for m in modifiers:
+                        if m == "logo":
+                            x_mods.append("Super")
+                        elif m == "ctrl":
+                            x_mods.append("ctrl")
+                        elif m == "alt":
+                            x_mods.append("alt")
+                        elif m == "shift":
+                            x_mods.append("shift")
+                    chord = "+".join(x_mods + [key]) if x_mods else key
+                    res = subprocess.run([xdotool, "key", chord], env=env, capture_output=True, timeout=5)
+                    if res.returncode == 0:
+                        return True
+                except Exception:
+                    pass
 
     raise RuntimeError(f"Failed to press key combination: {key_combo}")

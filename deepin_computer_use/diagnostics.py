@@ -307,6 +307,31 @@ def doctor_report() -> Dict[str, Any]:
             "detail": f"Probe skipped/failed: {e}",
         })
 
+    # 9. Isolated Virtual Desktop & Sandbox
+    try:
+        from .isolation.session import detect_headless_compositors
+
+        iso = detect_headless_compositors()
+        avail = iso.get("available", [])
+        bwrap_ok = bool(iso.get("bwrap_available"))
+        iso_check: Dict[str, Any] = {
+            "component": "Isolated Virtual Desktop (Headless Wayland + bwrap)",
+            "status": "PASS" if avail else "WARN",
+            "detail": (
+                f"compositors={avail or ['none']} (preferred={iso.get('preferred_backend')}), "
+                f"bwrap={'ready' if bwrap_ok else 'missing'}"
+            ),
+        }
+        if not avail:
+            iso_check["recommendation"] = "Install labwc, sway, or weston for isolated headless virtual desktops."
+        checks.append(iso_check)
+    except Exception as iso_exc:
+        checks.append({
+            "component": "Isolated Virtual Desktop (Headless Wayland + bwrap)",
+            "status": "WARN",
+            "detail": f"Check failed: {iso_exc}",
+        })
+
     # Overall Status
     failures = [c for c in checks if c["status"] == "FAIL"]
     warnings = [c for c in checks if c["status"] == "WARN"]

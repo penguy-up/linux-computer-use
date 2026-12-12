@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import sys
+import time
 import traceback
 from typing import Any, Callable, Coroutine, Dict, List, Optional
 
@@ -30,10 +31,15 @@ from .input import (
     type_text,
 )
 from .isolation import (
+    create_isolated_desktop,
     launch_isolated_app,
     list_isolated_apps,
+    list_isolated_desktops,
+    resolve_desktop_socket,
     stop_isolated_app,
+    stop_isolated_desktop,
 )
+from .safety import AuditLogger, evaluate_action_risk
 from .screenshot import capture_screenshot, get_screen_size, map_image_to_logical
 from .vision import click_text, find_text_on_screen, get_som_mark, wait_for_text
 from .wayland.input_state import get_keyboard_lock_state
@@ -125,6 +131,14 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                     "enum": ["auto", "both", "atspi", "ocr"],
                     "description": "Which sources to include when `som=true` ('auto' skips OCR when AT-SPI already finds sufficient controls; default: 'auto').",
                 },
+                "desktop_id": {
+                    "type": "string",
+                    "description": "Optional isolated virtual desktop ID (from create_isolated_desktop).",
+                },
+                "socket_path": {
+                    "type": "string",
+                    "description": "Optional explicit Wayland socket path.",
+                },
             },
         },
     },
@@ -133,7 +147,10 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
         "description": "List all active desktop windows on Treeland compositor with their app_id and titles.",
         "inputSchema": {
             "type": "object",
-            "properties": {},
+            "properties": {
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
+            },
         },
     },
     {
@@ -141,7 +158,10 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
         "description": "Get the application name and window title of the currently focused/active desktop window.",
         "inputSchema": {
             "type": "object",
-            "properties": {},
+            "properties": {
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
+            },
         },
     },
     {
@@ -162,6 +182,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                     "type": "boolean",
                     "description": "If true, attach a fresh screenshot after focusing (and optional wait_ms).",
                 },
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
             },
             "required": ["target"],
         },
@@ -203,6 +225,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                     "type": "string",
                     "description": "The window identifier, app_id, or title of the window to close.",
                 },
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
             },
             "required": ["target"],
         },
@@ -214,6 +238,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "target": {"type": "string", "description": "The window identifier, app_id, or title."},
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
             },
             "required": ["target"],
         },
@@ -225,6 +251,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "target": {"type": "string", "description": "The window identifier, app_id, or title."},
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
             },
             "required": ["target"],
         },
@@ -242,6 +270,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                     "enum": ["logical", "image"],
                     "description": "Coordinate space of (x, y): 'logical' (default) or 'image' (auto-mapped from last screenshot).",
                 },
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
             },
             "required": ["x", "y"],
         },
@@ -280,6 +310,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                     "type": "boolean",
                     "description": "If true, attach a fresh screenshot after clicking (and optional wait_ms).",
                 },
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
             },
         },
     },
@@ -294,6 +326,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                     "enum": ["left", "right", "middle"],
                     "description": "Mouse button to press down (default: 'left').",
                 },
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
             },
         },
     },
@@ -308,6 +342,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                     "enum": ["left", "right", "middle"],
                     "description": "Mouse button to release (default: 'left').",
                 },
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
             },
         },
     },
@@ -343,6 +379,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                     "type": "boolean",
                     "description": "If true, snap cursor back to start coordinate after drag completes (Cursor Guard).",
                 },
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
             },
             "required": ["start_x", "start_y", "end_x", "end_y"],
         },
@@ -377,6 +415,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                     "type": "boolean",
                     "description": "If true, attach a fresh screenshot after scrolling.",
                 },
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
             },
         },
     },
@@ -402,6 +442,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                     "type": "boolean",
                     "description": "If true, attach a fresh screenshot after pressing key.",
                 },
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
             },
             "required": ["key_combo"],
         },
@@ -442,6 +484,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                     "type": "boolean",
                     "description": "If true, attach a fresh screenshot after typing.",
                 },
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
             },
             "required": ["text"],
         },
@@ -498,7 +542,10 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
         "description": "Get logical and physical desktop dimensions and primary display scale.",
         "inputSchema": {
             "type": "object",
-            "properties": {},
+            "properties": {
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
+            },
         },
     },
     {
@@ -506,7 +553,10 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
         "description": "List all active displays with logical/physical resolutions, positions, and HiDPI fractional scales.",
         "inputSchema": {
             "type": "object",
-            "properties": {},
+            "properties": {
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
+            },
         },
     },
     {
@@ -552,8 +602,45 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "create_isolated_desktop",
+        "description": "Start a true headless Wayland virtual desktop with an isolated WAYLAND_DISPLAY and seat for zero-conflict background execution.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Optional desktop identifier name."},
+                "backend": {
+                    "type": "string",
+                    "enum": ["auto", "labwc", "sway", "treeland", "weston"],
+                    "description": "Headless compositor backend (default: 'auto').",
+                },
+                "width": {"type": "integer", "description": "Virtual output width in pixels (default: 1280)."},
+                "height": {"type": "integer", "description": "Virtual output height in pixels (default: 720)."},
+                "scale": {"type": "number", "description": "Virtual output scale (default: 1.0)."},
+            },
+        },
+    },
+    {
+        "name": "list_isolated_desktops",
+        "description": "List all active headless isolated Wayland virtual desktops.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+        },
+    },
+    {
+        "name": "stop_isolated_desktop",
+        "description": "Stop a running headless isolated virtual desktop by desktop_id.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "desktop_id": {"type": "string", "description": "The desktop_id returned by create_isolated_desktop."},
+            },
+            "required": ["desktop_id"],
+        },
+    },
+    {
         "name": "launch_isolated_app",
-        "description": "Launch an application in an isolated environment/display so it runs without conflicting with active desktop windows.",
+        "description": "Launch an application in an isolated environment/display (optionally inside a headless virtual desktop and bubblewrap sandbox).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -568,6 +655,27 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                 "isolated_display": {
                     "type": "string",
                     "description": "Optional custom WAYLAND_DISPLAY socket.",
+                },
+                "desktop_id": {
+                    "type": "string",
+                    "description": "Optional isolated virtual desktop ID to run inside.",
+                },
+                "create_desktop": {
+                    "type": "boolean",
+                    "description": "If true and no desktop_id is provided, auto-create a dedicated headless virtual desktop.",
+                },
+                "desktop_backend": {
+                    "type": "string",
+                    "enum": ["auto", "labwc", "sway", "treeland", "weston"],
+                    "description": "Compositor backend when create_desktop=true (default: 'auto').",
+                },
+                "sandbox": {
+                    "type": "boolean",
+                    "description": "If true, wrap process in bubblewrap (bwrap) PID/filesystem sandbox.",
+                },
+                "sandbox_share_net": {
+                    "type": "boolean",
+                    "description": "Allow network access inside bwrap sandbox (default: true).",
                 },
             },
             "required": ["command"],
@@ -769,6 +877,7 @@ class MCPServer:
 
     def __init__(self):
         self.tools = {tool["name"]: tool for tool in TOOLS_DEFINITIONS}
+        self.audit_logger = AuditLogger()
 
     async def handle_request(self, request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         req_id = request.get("id")
@@ -826,14 +935,58 @@ class MCPServer:
                     },
                 }
 
+            risk = evaluate_action_risk(tool_name, tool_args)
+            if risk.get("needs_user_confirmation"):
+                self.audit_logger.record(
+                    tool_name,
+                    tool_args,
+                    is_error=False,
+                    needs_confirmation=True,
+                    result_summary=risk.get("reason", ""),
+                )
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": json.dumps(risk, ensure_ascii=False, indent=2),
+                            }
+                        ],
+                        "isError": False,
+                    },
+                }
+
+            t0 = time.monotonic()
             try:
                 res = await self.execute_tool(tool_name, tool_args)
+                dur_ms = (time.monotonic() - t0) * 1000.0
+                content_items = res.get("content", [])
+                text_parts = [c.get("text", "") for c in content_items if c.get("type") == "text"]
+                img_b64 = next((c.get("data") for c in content_items if c.get("type") == "image"), None)
+                self.audit_logger.record(
+                    tool_name,
+                    tool_args,
+                    is_error=bool(res.get("isError", False)),
+                    duration_ms=dur_ms,
+                    result_summary=" | ".join(text_parts),
+                    image_b64=img_b64,
+                )
                 return {
                     "jsonrpc": "2.0",
                     "id": req_id,
                     "result": res,
                 }
             except Exception as e:
+                dur_ms = (time.monotonic() - t0) * 1000.0
+                self.audit_logger.record(
+                    tool_name,
+                    tool_args,
+                    is_error=True,
+                    duration_ms=dur_ms,
+                    result_summary=str(e),
+                )
                 logger.error(f"Error executing tool '{tool_name}': {e}\n{traceback.format_exc()}")
                 return {
                     "jsonrpc": "2.0",
@@ -866,7 +1019,12 @@ class MCPServer:
         if wait_ms > 0:
             await asyncio.sleep(wait_ms / 1000.0)
         if bool(args.get("return_screenshot", False)):
-            res = await asyncio.to_thread(capture_screenshot, include_cursor=True)
+            sock = self._resolve_socket(args)
+            res = await asyncio.to_thread(
+                capture_screenshot,
+                include_cursor=True,
+                **({"socket_path": sock} if sock else {}),
+            )
             meta = {k: v for k, v in res.items() if k not in ("base64_data", "data_url")}
             content.extend([
                 {
@@ -879,6 +1037,14 @@ class MCPServer:
                     "text": json.dumps(meta, indent=2),
                 },
             ])
+
+    @staticmethod
+    def _resolve_socket(args: Dict[str, Any]) -> Optional[str]:
+        if args.get("socket_path"):
+            return str(args["socket_path"])
+        if args.get("desktop_id"):
+            return resolve_desktop_socket(str(args["desktop_id"]))
+        return None
 
     @staticmethod
     def _resolve_coords(x: int, y: int, args: Dict[str, Any]) -> tuple[int, int]:
@@ -903,6 +1069,7 @@ class MCPServer:
             align_logical = bool(args.get("align_logical", True))
             som = bool(args.get("som", False))
             som_sources = str(args.get("som_sources", "auto"))
+            sock = self._resolve_socket(args)
 
             res = await asyncio.to_thread(
                 capture_screenshot,
@@ -918,6 +1085,7 @@ class MCPServer:
                 align_logical=align_logical,
                 som=som,
                 som_sources=som_sources,
+                **({"socket_path": sock} if sock else {}),
             )
             data_b64 = res["base64_data"]
             mime_type = res["mime_type"]
@@ -939,7 +1107,8 @@ class MCPServer:
             }
 
         elif name == "list_windows":
-            windows = await asyncio.to_thread(list_windows)
+            sock = self._resolve_socket(args)
+            windows = await asyncio.to_thread(list_windows, **({"socket_path": sock} if sock else {}))
             return {
                 "content": [
                     {
@@ -951,7 +1120,8 @@ class MCPServer:
             }
 
         elif name == "get_active_window":
-            app, win = await asyncio.to_thread(get_active_window)
+            sock = self._resolve_socket(args)
+            app, win = await asyncio.to_thread(get_active_window, **({"socket_path": sock} if sock else {}))
             return {
                 "content": [
                     {
@@ -964,7 +1134,8 @@ class MCPServer:
 
         elif name == "focus_window":
             target = args["target"]
-            ok = await asyncio.to_thread(focus_window, target)
+            sock = self._resolve_socket(args)
+            ok = await asyncio.to_thread(focus_window, target, **({"socket_path": sock} if sock else {}))
             content: List[Dict[str, Any]] = [
                 {"type": "text", "text": f"Focus window '{target}': {'Success' if ok else 'Failed'}"}
             ]
@@ -988,7 +1159,8 @@ class MCPServer:
 
         elif name == "close_window":
             target = args["target"]
-            ok = await asyncio.to_thread(close_window, target)
+            sock = self._resolve_socket(args)
+            ok = await asyncio.to_thread(close_window, target, **({"socket_path": sock} if sock else {}))
             return {
                 "content": [{"type": "text", "text": f"Close window '{target}': {'Success' if ok else 'Failed'}"}],
                 "isError": not ok,
@@ -996,7 +1168,8 @@ class MCPServer:
 
         elif name == "maximize_window":
             target = args["target"]
-            ok = await asyncio.to_thread(maximize_window, target)
+            sock = self._resolve_socket(args)
+            ok = await asyncio.to_thread(maximize_window, target, **({"socket_path": sock} if sock else {}))
             return {
                 "content": [{"type": "text", "text": f"Maximize window '{target}': {'Success' if ok else 'Failed'}"}],
                 "isError": not ok,
@@ -1004,7 +1177,8 @@ class MCPServer:
 
         elif name == "minimize_window":
             target = args["target"]
-            ok = await asyncio.to_thread(minimize_window, target)
+            sock = self._resolve_socket(args)
+            ok = await asyncio.to_thread(minimize_window, target, **({"socket_path": sock} if sock else {}))
             return {
                 "content": [{"type": "text", "text": f"Minimize window '{target}': {'Success' if ok else 'Failed'}"}],
                 "isError": not ok,
@@ -1012,7 +1186,8 @@ class MCPServer:
 
         elif name == "mouse_move":
             x, y = self._resolve_coords(int(args["x"]), int(args["y"]), args)
-            await asyncio.to_thread(mouse_move, x, y)
+            sock = self._resolve_socket(args)
+            await asyncio.to_thread(mouse_move, x, y, **({"socket_path": sock} if sock else {}))
             return {
                 "content": [{"type": "text", "text": f"Moved cursor to ({x}, {y})"}],
                 "isError": False,
@@ -1031,8 +1206,9 @@ class MCPServer:
             btn = args.get("button", "left")
             cnt = int(args.get("count", 1))
             restore_cursor = bool(args.get("restore_cursor", False))
+            sock = self._resolve_socket(args)
 
-            await asyncio.to_thread(mouse_click, x, y, btn, cnt, restore_cursor)
+            await asyncio.to_thread(mouse_click, x, y, btn, cnt, restore_cursor, **({"socket_path": sock} if sock else {}))
             info = f"Clicked {btn} button {cnt} time(s)"
             if x is not None and y is not None:
                 info += f" at ({x}, {y})"
@@ -1047,7 +1223,8 @@ class MCPServer:
 
         elif name == "mouse_down":
             btn = args.get("button", "left")
-            await asyncio.to_thread(mouse_down, btn)
+            sock = self._resolve_socket(args)
+            await asyncio.to_thread(mouse_down, btn, **({"socket_path": sock} if sock else {}))
             return {
                 "content": [{"type": "text", "text": f"Mouse button '{btn}' down"}],
                 "isError": False,
@@ -1055,7 +1232,8 @@ class MCPServer:
 
         elif name == "mouse_up":
             btn = args.get("button", "left")
-            await asyncio.to_thread(mouse_up, btn)
+            sock = self._resolve_socket(args)
+            await asyncio.to_thread(mouse_up, btn, **({"socket_path": sock} if sock else {}))
             return {
                 "content": [{"type": "text", "text": f"Mouse button '{btn}' up"}],
                 "isError": False,
@@ -1074,7 +1252,8 @@ class MCPServer:
             ex, ey = self._resolve_coords(int(args["end_x"]), int(args["end_y"]), args)
             btn = args.get("button", "left")
             restore_cursor = bool(args.get("restore_cursor", False))
-            await asyncio.to_thread(mouse_drag, sx, sy, ex, ey, btn, 10, 20, restore_cursor)
+            sock = self._resolve_socket(args)
+            await asyncio.to_thread(mouse_drag, sx, sy, ex, ey, btn, 10, 20, restore_cursor, **({"socket_path": sock} if sock else {}))
             info = f"Dragged from ({sx}, {sy}) to ({ex}, {ey})"
             if restore_cursor:
                 info += " [Cursor Guard: cursor restored]"
@@ -1093,7 +1272,8 @@ class MCPServer:
             else:
                 x = int(x) if x is not None else None
                 y = int(y) if y is not None else None
-            await asyncio.to_thread(mouse_scroll, direction, amount, x, y)
+            sock = self._resolve_socket(args)
+            await asyncio.to_thread(mouse_scroll, direction, amount, x, y, **({"socket_path": sock} if sock else {}))
             info = f"Scrolled {direction} by {amount} units"
             if x is not None and y is not None:
                 info += f" at ({x}, {y})"
@@ -1107,7 +1287,8 @@ class MCPServer:
         elif name == "press_key":
             combo = args["key_combo"]
             restore_focus = bool(args.get("restore_focus", False))
-            ok = await asyncio.to_thread(press_key, combo, restore_focus)
+            sock = self._resolve_socket(args)
+            ok = await asyncio.to_thread(press_key, combo, restore_focus, **({"socket_path": sock} if sock else {}))
             info = f"Pressed key '{combo}'"
             if restore_focus:
                 info += " [Focus Guard: window focus restored]"
@@ -1126,6 +1307,7 @@ class MCPServer:
             app_name = args.get("app_name")
             element = args.get("element")
             restore_focus = bool(args.get("restore_focus", False))
+            sock = self._resolve_socket(args)
 
             ok = await asyncio.to_thread(
                 type_text,
@@ -1135,6 +1317,7 @@ class MCPServer:
                 app_name,
                 element,
                 restore_focus,
+                **({"socket_path": sock} if sock else {}),
             )
             info = f"Typed {len(text)} characters (method: {method})"
             if app_name and element:
@@ -1183,10 +1366,11 @@ class MCPServer:
             }
 
         elif name == "get_screen_size":
-            w, h = await asyncio.to_thread(get_screen_size)
+            sock = self._resolve_socket(args)
+            w, h = await asyncio.to_thread(get_screen_size, **({"socket_path": sock} if sock else {}))
             payload: Dict[str, Any] = {"width": w, "height": h}
             try:
-                geom = await asyncio.to_thread(get_desktop_geometry)
+                geom = await asyncio.to_thread(get_desktop_geometry, **({"socket_path": sock} if sock else {}))
                 if geom.get("displays"):
                     payload.update({
                         "physical_width": geom["physical_width"],
@@ -1202,7 +1386,8 @@ class MCPServer:
             }
 
         elif name == "list_displays":
-            geom = await asyncio.to_thread(get_desktop_geometry)
+            sock = self._resolve_socket(args)
+            geom = await asyncio.to_thread(get_desktop_geometry, **({"socket_path": sock} if sock else {}))
             return {
                 "content": [{"type": "text", "text": json.dumps(geom, ensure_ascii=False, indent=2)}],
                 "isError": False,
@@ -1235,11 +1420,51 @@ class MCPServer:
                 "isError": not ok,
             }
 
+        elif name == "create_isolated_desktop":
+            res = await asyncio.to_thread(
+                create_isolated_desktop,
+                name=args.get("name"),
+                backend=str(args.get("backend", "auto")),
+                width=int(args.get("width", 1280)),
+                height=int(args.get("height", 720)),
+                scale=float(args.get("scale", 1.0)),
+            )
+            return {
+                "content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}],
+                "isError": not res.get("success", False),
+            }
+
+        elif name == "list_isolated_desktops":
+            desktops = await asyncio.to_thread(list_isolated_desktops)
+            return {
+                "content": [{"type": "text", "text": json.dumps(desktops, ensure_ascii=False, indent=2)}],
+                "isError": False,
+            }
+
+        elif name == "stop_isolated_desktop":
+            desktop_id = str(args["desktop_id"])
+            ok = await asyncio.to_thread(stop_isolated_desktop, desktop_id)
+            return {
+                "content": [{"type": "text", "text": f"Stop isolated desktop '{desktop_id}': {'Success' if ok else 'Failed'}"}],
+                "isError": not ok,
+            }
+
         elif name == "launch_isolated_app":
             command = args["command"]
             app_id = args.get("app_id")
             display = args.get("isolated_display")
-            res = await asyncio.to_thread(launch_isolated_app, command, app_id, display)
+            extra_kwargs: Dict[str, Any] = {}
+            if args.get("desktop_id") is not None:
+                extra_kwargs["desktop_id"] = args.get("desktop_id")
+            if args.get("create_desktop"):
+                extra_kwargs["create_desktop"] = True
+            if args.get("desktop_backend"):
+                extra_kwargs["desktop_backend"] = str(args["desktop_backend"])
+            if args.get("sandbox"):
+                extra_kwargs["sandbox"] = True
+            if "sandbox_share_net" in args:
+                extra_kwargs["sandbox_share_net"] = bool(args["sandbox_share_net"])
+            res = await asyncio.to_thread(launch_isolated_app, command, app_id, display, **extra_kwargs)
             return {
                 "content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}],
                 "isError": not res.get("success", False),

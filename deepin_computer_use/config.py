@@ -47,9 +47,19 @@ XDG_RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
 DISPLAY = os.environ.get("DISPLAY", ":1")
 
 
-def wayland_env() -> dict[str, str]:
+def wayland_env(socket_path: str | None = None) -> dict[str, str]:
     """Return a copy of os.environ with Wayland/X11 display variables populated."""
     env = dict(os.environ)
+    if socket_path:
+        if os.path.isabs(socket_path):
+            env["XDG_RUNTIME_DIR"] = os.path.dirname(socket_path)
+            env["WAYLAND_DISPLAY"] = os.path.basename(socket_path)
+        else:
+            env["XDG_RUNTIME_DIR"] = XDG_RUNTIME_DIR
+            env["WAYLAND_DISPLAY"] = socket_path
+        env.pop("DISPLAY", None)
+        return env
+
     env["WAYLAND_DISPLAY"] = WAYLAND_DISPLAY
     env["XDG_RUNTIME_DIR"] = XDG_RUNTIME_DIR
     env["DISPLAY"] = DISPLAY

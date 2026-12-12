@@ -28,6 +28,71 @@ _ACTION_OPCODES = {
 }
 
 
+_WLR_ACTION_OPCODES = {
+    "maximize": 0,
+    "unmaximize": 1,
+    "minimize": 2,
+    "unminimize": 3,
+    "focus": 4,
+    "activate": 4,
+    "close": 5,
+    "fullscreen": 6,
+    "unfullscreen": 7,
+}
+
+
+def parse_wlr_toplevel_events(
+    mgr_id: int,
+    events: List[Tuple[int, int, bytes]],
+    output_names: Optional[Dict[int, str]] = None,
+) -> Dict[int, Dict[str, Any]]:
+    """Parse zwlr_foreign_toplevel_manager_v1 and handle events into handle_id -> info."""
+    handles: Dict[int, Dict[str, Any]] = {}
+    out_map = output_names or {}
+    for oid, op, payload in events:
+        if oid == mgr_id and op == 0 and len(payload) >= 4:  # toplevel(new_id)
+            (hid,) = struct.unpack_from("<I", payload, 0)
+            handles[hid] = {
+                "handle_id": hid,
+                "pid": None,
+                "process_name": "",
+                "title": "",
+                "app_id": "",
+                "identifier": None,
+                "outputs": [],
+                "parent_handle_id": None,
+                "parent_identifier": None,
+                "states": [],
+                "closed": False,
+            }
+        elif oid in handles:
+            h = handles[oid]
+            if op == 0:  # title(string)
+                h["title"], _ = unpack_string(payload, 0)
+            elif op == 1:  # app_id(string)
+                h["app_id"], _ = unpack_string(payload, 0)
+            elif op == 2 and len(payload) >= 4:  # output_enter(object)
+                (out_oid,) = struct.unpack_from("<I", payload, 0)
+                out_label = out_map.get(out_oid, str(out_oid))
+                if out_label not in h["outputs"]:
+                    h["outputs"].append(out_label)
+            elif op == 3 and len(payload) >= 4:  # output_leave(object)
+                (out_oid,) = struct.unpack_from("<I", payload, 0)
+                out_label = out_map.get(out_oid, str(out_oid))
+                if out_label in h["outputs"]:
+                    h["outputs"].remove(out_label)
+            elif op == 4:  # state(array of uint32)
+                raw_states, _ = unpack_uint_array(payload, 0)
+                h["states"] = [STATE_NAMES[s] for s in raw_states if s in STATE_NAMES]
+            elif op == 6:  # closed
+                h["closed"] = True
+            elif op == 7 and len(payload) >= 4:  # parent(object, allow-null)
+                (parent_oid,) = struct.unpack_from("<I", payload, 0)
+                h["parent_handle_id"] = parent_oid if parent_oid != 0 else None
+
+    return {hid: h for hid, h in handles.items() if not h["closed"]}
+
+
 def _read_process_name(pid: Optional[int]) -> str:
     """Read process comm name from /proc/<pid>/comm, returning '' on failure."""
     if not pid or pid <= 0:
@@ -140,7 +205,7 @@ def _match_handle(handles: Dict[int, Dict[str, Any]], target: str | int) -> Opti
 
 
 def list_toplevels(socket_path: Optional[str] = None) -> List[Dict[str, Any]]:
-    """List mapped toplevel windows using treeland_foreign_toplevel_manager_v3."""
+    """List mapped toplevel windows via Treeland v3 or zwlr_foreign_toplevel_manager_v1."""
     with WaylandConnection(socket_path=socket_path, timeout=2.0) as conn:
         globals_map = conn.get_globals()
         output_names: Dict[int, str] = {}
@@ -149,9 +214,13 @@ def list_toplevels(socket_path: Optional[str] = None) -> List[Dict[str, Any]]:
             if out_id is not None:
                 output_names[out_id] = f"output-{idx}"
 
+        backend = "treeland_v3"
         mgr_id = conn.bind("treeland_foreign_toplevel_manager_v3", max_version=2)
         if mgr_id is None:
-            raise RuntimeError("treeland_foreign_toplevel_manager_v3 not advertised")
+            mgr_id = conn.bind("zwlr_foreign_toplevel_manager_v1", max_version=3)
+            backend = "wlr_foreign_toplevel_v1"
+        if mgr_id is None:
+            raise RuntimeError("treeland_foreign_toplevel_manager_v3 / zwlr_foreign_toplevel_manager_v1 not advertised")
 
         events = conn.roundtrip()
         for oid, op, payload in events:
@@ -160,7 +229,10 @@ def list_toplevels(socket_path: Optional[str] = None) -> List[Dict[str, Any]]:
                 if name:
                     output_names[oid] = name
 
-        handles = parse_toplevel_events(mgr_id, events, output_names=output_names)
+        if backend == "treeland_v3":
+            handles = parse_toplevel_events(mgr_id, events, output_names=output_names)
+        else:
+            handles = parse_wlr_toplevel_events(mgr_id, events, output_names=output_names)
 
     windows: List[Dict[str, Any]] = []
     for idx, h in enumerate(handles.values()):
@@ -179,7 +251,7 @@ def list_toplevels(socket_path: Optional[str] = None) -> List[Dict[str, Any]]:
             "maximized": "maximized" in states,
             "minimized": "minimized" in states,
             "fullscreen": "fullscreen" in states,
-            "backend": "treeland_v3",
+            "backend": backend,
         })
     return windows
 
@@ -197,15 +269,19 @@ def perform_toplevel_action(
     target: str | int,
     socket_path: Optional[str] = None,
 ) -> bool:
-    """Perform a window action (focus/close/maximize/minimize/fullscreen) via Treeland v3."""
+    """Perform a window action (focus/close/maximize/minimize/fullscreen) via Treeland v3 or wlr v1."""
     act = action.lower().strip()
     if act not in _ACTION_OPCODES:
         raise ValueError(f"Unsupported toplevel action: {action}")
 
     with WaylandConnection(socket_path=socket_path, timeout=2.0) as conn:
+        is_treeland = True
         mgr_id = conn.bind("treeland_foreign_toplevel_manager_v3", max_version=2)
         if mgr_id is None:
-            raise RuntimeError("treeland_foreign_toplevel_manager_v3 not advertised")
+            mgr_id = conn.bind("zwlr_foreign_toplevel_manager_v1", max_version=3)
+            is_treeland = False
+        if mgr_id is None:
+            raise RuntimeError("treeland_foreign_toplevel_manager_v3 / zwlr_foreign_toplevel_manager_v1 not advertised")
 
         seat_id: Optional[int] = None
         if act in ("focus", "activate"):
@@ -214,12 +290,12 @@ def perform_toplevel_action(
                 return False
 
         events = conn.roundtrip()
-        handles = parse_toplevel_events(mgr_id, events)
+        handles = parse_toplevel_events(mgr_id, events) if is_treeland else parse_wlr_toplevel_events(mgr_id, events)
         hid = _match_handle(handles, target)
         if hid is None:
             return False
 
-        opcode = _ACTION_OPCODES[act]
+        opcode = _ACTION_OPCODES[act] if is_treeland else _WLR_ACTION_OPCODES[act]
         if act in ("focus", "activate"):
             conn.send_msg(hid, opcode, struct.pack("<I", seat_id))
         elif act == "fullscreen":

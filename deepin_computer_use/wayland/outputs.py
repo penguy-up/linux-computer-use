@@ -258,7 +258,7 @@ def get_displays(socket_path: Optional[str] = None) -> List[Dict[str, Any]]:
     try:
         res = subprocess.run(
             ["wlr-randr"],
-            env=wayland_env(),
+            env=wayland_env(socket_path=socket_path) if socket_path else wayland_env(),
             capture_output=True,
             text=True,
             timeout=2,

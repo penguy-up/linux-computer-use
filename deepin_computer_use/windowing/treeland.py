@@ -22,15 +22,20 @@ class FocusGuard:
     action, and automatically re-focuses it upon exit.
     """
 
-    def __init__(self, enabled: bool = True):
+    def __init__(self, enabled: bool = True, socket_path: Optional[str] = None):
         self.enabled = enabled
-        self.orig_app: Optional[str] = None
-        self.orig_win: Optional[str] = None
+        self.socket_path = socket_path
+        self.orig_x: Optional[int] = None
+        self.orig_y: Optional[int] = None
 
     def __enter__(self):
         if self.enabled:
             try:
-                self.orig_app, self.orig_win = get_active_window()
+                self.orig_app, self.orig_win = (
+                    get_active_window(socket_path=self.socket_path)
+                    if self.socket_path
+                    else get_active_window()
+                )
             except Exception:
                 pass
         return self
@@ -38,20 +43,30 @@ class FocusGuard:
     def __exit__(self, exc_type, exc_val, exc_tb):
         if self.enabled and (self.orig_app or self.orig_win):
             try:
-                if self.orig_win and focus_window(self.orig_win):
-                    return
+                if self.orig_win:
+                    ok = (
+                        focus_window(self.orig_win, socket_path=self.socket_path)
+                        if self.socket_path
+                        else focus_window(self.orig_win)
+                    )
+                    if ok:
+                        return
                 if self.orig_app:
-                    focus_window(self.orig_app)
+                    if self.socket_path:
+                        focus_window(self.orig_app, socket_path=self.socket_path)
+                    else:
+                        focus_window(self.orig_app)
             except Exception:
                 pass
 
 
-def _resolve_window(target: str) -> Tuple[Optional[str], Optional[str]]:
+def _resolve_window(target: str, socket_path: Optional[str] = None) -> Tuple[Optional[str], Optional[str]]:
     """Find matching (app_id, title) from list_windows by app_id or title substring."""
     target_low = target.strip().lower()
     if not target_low:
         return None, None
-    for win in list_windows():
+    wins = list_windows(socket_path=socket_path) if socket_path else list_windows()
+    for win in wins:
         if (
             target_low in win["app_id"].lower()
             or target_low in win["title"].lower()
@@ -74,14 +89,17 @@ def _build_selectors(target_clean: str, matched_app_id: Optional[str], matched_t
     return list(dict.fromkeys(candidates))
 
 
-def get_active_window() -> Tuple[Optional[str], Optional[str]]:
-    """Get (app_id, title) of the active window via Treeland v3, falling back to AT-SPI."""
+def get_active_window(socket_path: Optional[str] = None) -> Tuple[Optional[str], Optional[str]]:
+    """Get (app_id, title) of the active window via Treeland v3 / wlr v1, falling back to AT-SPI."""
     try:
-        active = get_active_toplevel()
+        active = get_active_toplevel(socket_path=socket_path) if socket_path else get_active_toplevel()
         if active is not None:
             return active
     except Exception:
         pass
+
+    if socket_path is not None:
+        return None, None
 
     try:
         from ..atspi.tree import get_active_window as atspi_get_active_window
@@ -90,18 +108,18 @@ def get_active_window() -> Tuple[Optional[str], Optional[str]]:
         return None, None
 
 
-def list_windows() -> List[Dict[str, Any]]:
-    """List all toplevel windows on Treeland compositor."""
+def list_windows(socket_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    """List all toplevel windows on the target Wayland compositor."""
     try:
-        toplevels = list_toplevels()
-        if toplevels:
+        toplevels = list_toplevels(socket_path=socket_path) if socket_path else list_toplevels()
+        if toplevels or socket_path is not None:
             return toplevels
     except Exception:
         pass
 
     windows: List[Dict[str, Any]] = []
     wlrctl = WLRCTL_BIN or "wlrctl"
-    env = wayland_env()
+    env = wayland_env(socket_path=socket_path) if socket_path else wayland_env()
 
     try:
         res = subprocess.run(
@@ -130,6 +148,9 @@ def list_windows() -> List[Dict[str, Any]]:
     except Exception:
         pass
 
+    if socket_path is not None:
+        return windows
+
     # Fallback: wmctrl -l
     try:
         res = subprocess.run(["wmctrl", "-l", "-x"], env=wayland_env(), capture_output=True, text=True, timeout=2)
@@ -150,23 +171,28 @@ def list_windows() -> List[Dict[str, Any]]:
     return windows
 
 
-def focus_window(target: str) -> bool:
+def focus_window(target: str, socket_path: Optional[str] = None) -> bool:
     """Focus/activate a window by identifier, app_id, or title substring."""
     target_clean = str(target).strip()
     if not target_clean:
         return False
 
     try:
-        if perform_toplevel_action("focus", target_clean):
+        ok = (
+            perform_toplevel_action("focus", target_clean, socket_path=socket_path)
+            if socket_path
+            else perform_toplevel_action("focus", target_clean)
+        )
+        if ok:
             return True
     except Exception:
         pass
 
     wlrctl = WLRCTL_BIN or "wlrctl"
-    env = wayland_env()
+    env = wayland_env(socket_path=socket_path) if socket_path else wayland_env()
 
     # 1. First find window to get exact match
-    matched_app_id, matched_title = _resolve_window(target_clean)
+    matched_app_id, matched_title = _resolve_window(target_clean, socket_path=socket_path)
 
     # 2. Try wlrctl toplevel focus
     for selector in _build_selectors(target_clean, matched_app_id, matched_title):
@@ -181,6 +207,9 @@ def focus_window(target: str) -> bool:
                 return True
         except Exception:
             pass
+
+    if socket_path is not None:
+        return False
 
     # 3. Try DDE Dock activate fallback
     if matched_app_id and activate_dock_app(matched_app_id):
@@ -197,21 +226,26 @@ def focus_window(target: str) -> bool:
     return False
 
 
-def _run_toplevel_action(action: str, target: str) -> bool:
-    """Run a toplevel action (close/maximize/minimize) via Treeland v3 with wlrctl fallback."""
+def _run_toplevel_action(action: str, target: str, socket_path: Optional[str] = None) -> bool:
+    """Run a toplevel action (close/maximize/minimize) via Treeland v3 / wlr v1 with wlrctl fallback."""
     target_clean = str(target).strip()
     if not target_clean:
         return False
 
     try:
-        if perform_toplevel_action(action, target_clean):
+        ok = (
+            perform_toplevel_action(action, target_clean, socket_path=socket_path)
+            if socket_path
+            else perform_toplevel_action(action, target_clean)
+        )
+        if ok:
             return True
     except Exception:
         pass
 
     wlrctl = WLRCTL_BIN or "wlrctl"
-    env = wayland_env()
-    matched_app_id, matched_title = _resolve_window(target_clean)
+    env = wayland_env(socket_path=socket_path) if socket_path else wayland_env()
+    matched_app_id, matched_title = _resolve_window(target_clean, socket_path=socket_path)
 
     for selector in _build_selectors(target_clean, matched_app_id, matched_title):
         try:
@@ -228,16 +262,16 @@ def _run_toplevel_action(action: str, target: str) -> bool:
     return False
 
 
-def close_window(target: str) -> bool:
+def close_window(target: str, socket_path: Optional[str] = None) -> bool:
     """Close a window by app_id or title substring."""
-    return _run_toplevel_action("close", target)
+    return _run_toplevel_action("close", target, socket_path=socket_path)
 
 
-def maximize_window(target: str) -> bool:
+def maximize_window(target: str, socket_path: Optional[str] = None) -> bool:
     """Maximize a window by app_id or title substring."""
-    return _run_toplevel_action("maximize", target)
+    return _run_toplevel_action("maximize", target, socket_path=socket_path)
 
 
-def minimize_window(target: str) -> bool:
+def minimize_window(target: str, socket_path: Optional[str] = None) -> bool:
     """Minimize a window by app_id or title substring."""
-    return _run_toplevel_action("minimize", target)
+    return _run_toplevel_action("minimize", target, socket_path=socket_path)

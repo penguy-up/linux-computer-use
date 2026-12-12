@@ -50,23 +50,28 @@ def map_image_to_logical(x: int, y: int) -> Tuple[int, int]:
     return int(round(offset_x + x * scale_x)), int(round(offset_y + y * scale_y))
 
 
-def get_screen_size(force_refresh: bool = False) -> Tuple[int, int]:
+def get_screen_size(
+    force_refresh: bool = False,
+    socket_path: Optional[str] = None,
+) -> Tuple[int, int]:
     """Get logical desktop dimensions using Wayland output geometry, wlrctl, or grim."""
     global _screen_size_cache
-    if _screen_size_cache is not None and not force_refresh:
+    if socket_path is None and _screen_size_cache is not None and not force_refresh:
         return _screen_size_cache
 
     # 1. Native Wayland wl_output + zxdg_output_manager_v1 (supports multi-monitor & HiDPI)
     try:
-        displays = get_displays()
+        displays = get_displays(socket_path=socket_path) if socket_path else get_displays()
         if displays:
             geom = get_desktop_geometry(displays)
-            _screen_size_cache = (geom["logical_width"], geom["logical_height"])
-            return _screen_size_cache
+            size = (geom["logical_width"], geom["logical_height"])
+            if socket_path is None:
+                _screen_size_cache = size
+            return size
     except Exception:
         pass
 
-    env = wayland_env()
+    env = wayland_env(socket_path=socket_path) if socket_path else wayland_env()
 
     # 2. Fast probe: wlrctl output list (0 disk I/O, sub-10ms)
     wlrctl = WLRCTL_BIN or "wlrctl"
@@ -76,8 +81,10 @@ def get_screen_size(force_refresh: bool = False) -> Tuple[int, int]:
             for line in res.stdout.splitlines():
                 m = re.search(r"\((\d+)x(\d+)", line)
                 if m:
-                    _screen_size_cache = (int(m.group(1)), int(m.group(2)))
-                    return _screen_size_cache
+                    size = (int(m.group(1)), int(m.group(2)))
+                    if socket_path is None:
+                        _screen_size_cache = size
+                    return size
     except Exception:
         pass
 
@@ -88,14 +95,17 @@ def get_screen_size(force_refresh: bool = False) -> Tuple[int, int]:
         if res.returncode == 0 and res.stdout:
             with Image.open(io.BytesIO(res.stdout)) as img:
                 w, h = img.size
-            _screen_size_cache = (w, h)
-            return _screen_size_cache
+            if socket_path is None:
+                _screen_size_cache = (w, h)
+            return (w, h)
     except Exception:
         pass
 
     # 4. Fallback standard resolution
-    _screen_size_cache = (1920, 1080)
-    return _screen_size_cache
+    if socket_path is None:
+        _screen_size_cache = (1920, 1080)
+        return _screen_size_cache
+    return (1920, 1080)
 
 
 def capture_screenshot_raw(
@@ -103,13 +113,14 @@ def capture_screenshot_raw(
     include_cursor: bool = False,
     output_format: str = "png",
     quality: int = DEFAULT_JPEG_QUALITY,
+    socket_path: Optional[str] = None,
 ) -> Tuple[bytes, str, int, int]:
     """Capture raw screenshot bytes using grim stdout pipe (zero disk I/O) or DDE fallback.
 
     Returns: (image_bytes, mime_type, original_width, original_height)
     """
     global _screen_size_cache
-    env = wayland_env()
+    env = wayland_env(socket_path=socket_path) if socket_path else wayland_env()
 
     grim = GRIM_BIN or "grim"
     is_jpeg = output_format.lower() in ("jpeg", "jpg")
@@ -134,11 +145,14 @@ def capture_screenshot_raw(
             data = res.stdout
             with Image.open(io.BytesIO(data)) as img:
                 w, h = img.size
-            if geometry is None:
+            if geometry is None and socket_path is None:
                 _screen_size_cache = (w, h)
             return data, mime_type, w, h
     except Exception:
         pass
+
+    if socket_path is not None:
+        raise RuntimeError(f"Failed to capture screenshot on isolated socket '{socket_path}' using grim")
 
     # 2. Fallback: Deepin Screen Recorder CLI (requires file path)
     temp_path: Optional[str] = None
@@ -152,7 +166,7 @@ def capture_screenshot_raw(
                 w, h = img.size
             with open(temp_path, "rb") as f:
                 data = f.read()
-            if geometry is None:
+            if geometry is None and socket_path is None:
                 _screen_size_cache = (w, h)
             return data, mime_type, w, h
     except Exception:
@@ -182,6 +196,7 @@ def capture_screenshot(
     allow_unsafe_capture: bool = False,
     som: bool = False,
     som_sources: str = "auto",
+    socket_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Capture, process, downscale/compress, and encode screenshot as MCP payload.
 
@@ -205,7 +220,11 @@ def capture_screenshot(
         fallback_reason: Optional[str] = None
         if safe or allow_unsafe_capture:
             try:
-                img, wmeta = capture_window_image(window, include_cursor=include_cursor)
+                img, wmeta = (
+                    capture_window_image(window, include_cursor=include_cursor, socket_path=socket_path)
+                    if socket_path
+                    else capture_window_image(window, include_cursor=include_cursor)
+                )
                 raw_bytes_len = img.width * img.height * (4 if img.mode == "RGBA" else 3)
                 extra_meta.update({
                     "capture_backend": wmeta.get("capture_backend", "ext_image_copy_capture_v1"),
@@ -223,11 +242,21 @@ def capture_screenshot(
             fallback_reason = safe_reason
 
         if img is None:
-            raw_bytes, _mime, _orig_w, _orig_h = capture_screenshot_raw(
-                geometry=None,
-                include_cursor=include_cursor,
-                output_format="png",
-                quality=quality,
+            raw_bytes, _mime, _orig_w, _orig_h = (
+                capture_screenshot_raw(
+                    geometry=None,
+                    include_cursor=include_cursor,
+                    output_format="png",
+                    quality=quality,
+                    socket_path=socket_path,
+                )
+                if socket_path
+                else capture_screenshot_raw(
+                    geometry=None,
+                    include_cursor=include_cursor,
+                    output_format="png",
+                    quality=quality,
+                )
             )
             full_img = Image.open(io.BytesIO(raw_bytes))
             raw_bytes_len = len(raw_bytes)
@@ -237,7 +266,7 @@ def capture_screenshot(
             geom_logical_w: Optional[int] = None
             geom_logical_h: Optional[int] = None
             try:
-                displays = get_displays()
+                displays = get_displays(socket_path=socket_path) if socket_path else get_displays()
                 if displays:
                     geom = get_desktop_geometry(displays)
                     display_scale = float(geom.get("primary_scale") or 1.0)
@@ -289,7 +318,11 @@ def capture_screenshot(
             img = img.crop((cx, cy, min(img.width, cx + cw), min(img.height, cy + ch)))
     elif output is not None and str(output).strip():
         try:
-            img, ometa = capture_output_image(output_name=output, include_cursor=include_cursor, timeout=1.5)
+            img, ometa = (
+                capture_output_image(output_name=output, include_cursor=include_cursor, timeout=1.5, socket_path=socket_path)
+                if socket_path
+                else capture_output_image(output_name=output, include_cursor=include_cursor, timeout=1.5)
+            )
             raw_bytes_len = img.width * img.height * (4 if img.mode == "RGBA" else 3)
             extra_meta.update({
                 "capture_backend": ometa.get("capture_backend", "ext_image_copy_capture_v1"),
@@ -297,11 +330,21 @@ def capture_screenshot(
             })
         except Exception:
             img = None
-            raw_bytes, _mime, _orig_w, _orig_h = capture_screenshot_raw(
-                geometry=None,
-                include_cursor=include_cursor,
-                output_format="png",
-                quality=quality,
+            raw_bytes, _mime, _orig_w, _orig_h = (
+                capture_screenshot_raw(
+                    geometry=None,
+                    include_cursor=include_cursor,
+                    output_format="png",
+                    quality=quality,
+                    socket_path=socket_path,
+                )
+                if socket_path
+                else capture_screenshot_raw(
+                    geometry=None,
+                    include_cursor=include_cursor,
+                    output_format="png",
+                    quality=quality,
+                )
             )
             raw_bytes_len = len(raw_bytes)
             img = Image.open(io.BytesIO(raw_bytes))
@@ -316,16 +359,25 @@ def capture_screenshot(
         displays = []
         if crop_rect is None:
             try:
-                displays = get_displays()
+                displays = get_displays(socket_path=socket_path) if socket_path else get_displays()
             except Exception:
                 displays = []
 
         if crop_rect is None and len(displays) == 1:
             try:
-                img, ometa = capture_output_image(
-                    output_name=displays[0].get("name") or None,
-                    include_cursor=include_cursor,
-                    timeout=1.5,
+                img, ometa = (
+                    capture_output_image(
+                        output_name=displays[0].get("name") or None,
+                        include_cursor=include_cursor,
+                        timeout=1.5,
+                        socket_path=socket_path,
+                    )
+                    if socket_path
+                    else capture_output_image(
+                        output_name=displays[0].get("name") or None,
+                        include_cursor=include_cursor,
+                        timeout=1.5,
+                    )
                 )
                 raw_bytes_len = img.width * img.height * (4 if img.mode == "RGBA" else 3)
                 extra_meta["capture_backend"] = ometa.get("capture_backend", "ext_image_copy_capture_v1")
@@ -345,11 +397,21 @@ def capture_screenshot(
                 ch = crop_rect.get("height", 100)
                 geometry = f"{cx},{cy} {cw}x{ch}"
 
-            raw_bytes, _mime, _orig_w, _orig_h = capture_screenshot_raw(
-                geometry=geometry,
-                include_cursor=include_cursor,
-                output_format="png",
-                quality=quality,
+            raw_bytes, _mime, _orig_w, _orig_h = (
+                capture_screenshot_raw(
+                    geometry=geometry,
+                    include_cursor=include_cursor,
+                    output_format="png",
+                    quality=quality,
+                    socket_path=socket_path,
+                )
+                if socket_path
+                else capture_screenshot_raw(
+                    geometry=geometry,
+                    include_cursor=include_cursor,
+                    output_format="png",
+                    quality=quality,
+                )
             )
             raw_bytes_len = len(raw_bytes)
             img = Image.open(io.BytesIO(raw_bytes))
@@ -358,7 +420,7 @@ def capture_screenshot(
         if crop_rect is None:
             try:
                 if not displays:
-                    displays = get_displays()
+                    displays = get_displays(socket_path=socket_path) if socket_path else get_displays()
                 if displays:
                     geom = get_desktop_geometry(displays)
                     logical_w = int(geom["logical_width"])
