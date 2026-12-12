@@ -252,3 +252,54 @@ def test_find_text_active_window_only(monkeypatch):
     assert captured_windows == ["微信"]
     assert len(matches) == 1
     assert matches[0]["text"] == "文件传输助手"
+
+
+def test_virtual_keyboard_modifier_uppercase_does_not_add_shift(monkeypatch):
+    import struct
+    from deepin_computer_use.wayland import virtual_keyboard
+
+    sent = []
+
+    class FakeConn:
+        def __init__(self, socket_path=None, timeout=2.0):
+            self._next = 10
+
+        def connect(self):
+            return self
+
+        def bind(self, iface, max_version=1):
+            return 2 if iface == "wl_seat" else 3
+
+        def alloc_id(self):
+            self._next += 1
+            return self._next
+
+        def send_msg(self, oid, op, payload=b"", fds=None):
+            sent.append((oid, op, payload))
+
+        def roundtrip(self):
+            return []
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(virtual_keyboard, "WaylandConnection", FakeConn)
+    vk = virtual_keyboard.WaylandVirtualKeyboard()
+
+    # Ctrl+F -> only ctrl bit (4), NOT ctrl|shift (5)
+    sent.clear()
+    assert vk.press_key_combo(["ctrl"], "F") is True
+    mod_events = [struct.unpack_from("<IIII", p, 0)[0] for _o, op, p in sent if op == 2]
+    assert mod_events[0] == virtual_keyboard.MODIFIER_BITS["ctrl"]
+
+    # Ctrl+Shift+F -> ctrl|shift (5)
+    sent.clear()
+    assert vk.press_key_combo(["ctrl", "shift"], "F") is True
+    mod_events = [struct.unpack_from("<IIII", p, 0)[0] for _o, op, p in sent if op == 2]
+    assert mod_events[0] == (virtual_keyboard.MODIFIER_BITS["ctrl"] | virtual_keyboard.MODIFIER_BITS["shift"])
+
+    # Standalone 'F' -> shift (1)
+    sent.clear()
+    assert vk.press_key_combo([], "F") is True
+    mod_events = [struct.unpack_from("<IIII", p, 0)[0] for _o, op, p in sent if op == 2]
+    assert mod_events[0] == virtual_keyboard.MODIFIER_BITS["shift"]

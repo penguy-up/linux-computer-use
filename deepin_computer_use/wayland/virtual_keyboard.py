@@ -320,7 +320,8 @@ class WaylandVirtualKeyboard:
 
     def press_key_combo(self, modifiers: List[str], key: str) -> bool:
         """Send a key combination over the persistent Wayland virtual keyboard."""
-        resolved = resolve_key_to_evdev(key)
+        eff_key = key.lower() if (modifiers and len(key) == 1 and "A" <= key <= "Z") else key
+        resolved = resolve_key_to_evdev(eff_key)
         if resolved is None:
             return False
         code, needs_shift = resolved

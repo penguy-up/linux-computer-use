@@ -264,9 +264,9 @@ def type_text(
                 try:
                     time.sleep(0.02)
                     if socket_path:
-                        press_key("Ctrl+V", socket_path=socket_path)
+                        press_key("ctrl+v", socket_path=socket_path)
                     else:
-                        press_key("Ctrl+V")
+                        press_key("ctrl+v")
                     return True
                 except Exception:
                     pass
