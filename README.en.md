@@ -113,6 +113,49 @@ Screenshot   Windowing       Input Engine       AT-SPI Tree
 
 ---
 
+## Installation
+
+### Prerequisites
+
+- **OS**: Deepin OS V25 (Treeland Wayland compositor)
+- **Python**: `>= 3.10`
+- **System packages (optional)**:
+  - For AT-SPI accessibility tree & zero-hijack semantic input: `sudo apt install python3-gi gir1.2-atspi-2.0`
+  - Legacy CLI fallbacks (usually not needed): `sudo apt install grim wl-clipboard`
+
+### Option 1: From Source (Recommended for full AT-SPI + `run_server.sh`)
+
+```bash
+git clone https://github.com/penguy-up/linux-computer-use.git
+cd linux-computer-use
+
+# Core install (Pillow + evdev only)
+pip install -e .
+
+# Or with local RapidOCR support (recommended for find_text / click_text / wait_for_text)
+pip install -e ".[ocr]"
+```
+
+### Option 2: Direct `pip` Install from GitHub
+
+Installs the `deepin-computer-use` CLI entrypoint:
+
+```bash
+pip install "git+https://github.com/penguy-up/linux-computer-use.git"
+# With local OCR:
+# pip install "deepin-computer-use[ocr] @ git+https://github.com/penguy-up/linux-computer-use.git"
+```
+
+### Option 3: Zero-Clone with `uvx`
+
+```bash
+uvx --from git+https://github.com/penguy-up/linux-computer-use.git deepin-computer-use --doctor
+```
+
+> **Note**: `uvx` runs inside an isolated virtual environment without system `python3-gi`, so AT-SPI tools gracefully degrade while screenshots, windowing, input, and OCR work normally. For full AT-SPI support and automatic `sg input` group switching, use **Option 1** with `scripts/run_server.sh`.
+
+---
+
 ## Quick Start
 
 ### 1. Diagnostics Check
@@ -120,18 +163,21 @@ Screenshot   Windowing       Input Engine       AT-SPI Tree
 Run the built-in doctor to inspect your environment:
 
 ```bash
-python3 -m deepin_computer_use --doctor
+deepin-computer-use --doctor
+# Or from source: python3 -m deepin_computer_use --doctor
 ```
 
 ### 2. Capture a Test Screenshot
 
 ```bash
-python3 -m deepin_computer_use --screenshot screenshot.png
+deepin-computer-use --screenshot screenshot.png
 ```
 
 ### 3. Configure in MCP Clients
 
-Add to your `claude_desktop_config.json`, Codex, or Antigravity MCP settings:
+#### A. Claude Desktop / Antigravity / Codex (`mcpServers`)
+
+You can use the `deepin-computer-use` CLI entrypoint directly, or point to `scripts/run_server.sh` (recommended for automatic `input` group switching and Wayland env defaults):
 
 ```json
 {
@@ -146,6 +192,30 @@ Add to your `claude_desktop_config.json`, Codex, or Antigravity MCP settings:
     }
   }
 }
+```
+
+#### B. DeepSeek Harness (`dsh`)
+
+- **UI Setup**: Open **Connectors → Add MCP Server**, switch connection type to **Local Command (`stdio`)**, and set:
+  - **Name**: `deepin_cua`
+  - **Command**: `/path/to/linux-computer-use/scripts/run_server.sh` (or `deepin-computer-use`)
+  - **Args**: *(empty)*
+  - **Env** (optional): `WAYLAND_DISPLAY=treeland.socket`, `DISPLAY=:1`, `DCU_HITL_MODE=confirm`
+- **Config File (`cordis.patch.yml`)**:
+
+```yaml
+- insert:
+  - id: mcp-deepin-computer-use
+    name: '@deepseek-ai/dsh-mcp-client'
+    config:
+      serverName: deepin_cua
+      transport: stdio
+      command: /path/to/linux-computer-use/scripts/run_server.sh
+      args: []
+      env:
+        WAYLAND_DISPLAY: treeland.socket
+        DISPLAY: ':1'
+      toolCallTimeoutMs: 60000
 ```
 
 ---

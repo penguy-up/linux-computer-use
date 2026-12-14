@@ -87,23 +87,69 @@
 
 ---
 
+## 安装说明
+
+### 环境要求
+
+- **操作系统**：Deepin OS V25（Treeland Wayland 合成器）
+- **Python**：`>= 3.10`
+- **系统依赖（可选）**：
+  - AT-SPI 无障碍树与纯语义输入依赖系统 GI 绑定：`sudo apt install python3-gi gir1.2-atspi-2.0`
+  - 旧版命令行兜底（通常无需安装）：`sudo apt install grim wl-clipboard`
+
+### 方式一：源码安装（推荐，完整支持 AT-SPI 与 `run_server.sh`）
+
+```bash
+git clone https://github.com/penguy-up/linux-computer-use.git
+cd linux-computer-use
+
+# 基础安装（仅 Pillow + evdev）
+pip install -e .
+
+# 或含本地 RapidOCR 引擎（推荐，启用 find_text / click_text / wait_for_text）
+pip install -e ".[ocr]"
+```
+
+### 方式二：通过 `pip` 直接从 GitHub 安装
+
+安装后可直接使用全局命令 `deepin-computer-use` 启动：
+
+```bash
+pip install "git+https://github.com/penguy-up/linux-computer-use.git"
+# 如需本地 OCR：
+# pip install "deepin-computer-use[ocr] @ git+https://github.com/penguy-up/linux-computer-use.git"
+```
+
+### 方式三：使用 `uvx` 零克隆直接运行
+
+```bash
+uvx --from git+https://github.com/penguy-up/linux-computer-use.git deepin-computer-use --doctor
+```
+
+> **提示**：`uvx` 会在隔离的虚拟环境中运行，不包含系统级 `python3-gi`（AT-SPI 语义树会优雅降级为不可用，其余截图、窗口、键鼠与 OCR 能力均正常可用）。如需完整 AT-SPI 与 `sg input` 自动切组，推荐使用**方式一**并配合 `scripts/run_server.sh`。
+
+---
+
 ## 快速上手
 
 ### 1. 运行环境体检 (Doctor)
 
 ```bash
-python3 -m deepin_computer_use --doctor
+deepin-computer-use --doctor
+# 或源码目录内：python3 -m deepin_computer_use --doctor
 ```
 
 ### 2. 截取一张测试图片
 
 ```bash
-python3 -m deepin_computer_use --screenshot test.png
+deepin-computer-use --screenshot test.png
 ```
 
 ### 3. 在 MCP 客户端中配置
 
-编辑您的 Claude Desktop (`claude_desktop_config.json`) 或 Antigravity / Codex 的 MCP 配置文件：
+#### A. Claude Desktop / Antigravity / Codex (`mcpServers`)
+
+已通过 `pip` 安装入口命令时，可直接将 `command` 设为 `deepin-computer-use`；若使用源码目录（推荐，自动处理 `input` 组与 Wayland 环境变量），可指向 `scripts/run_server.sh`：
 
 ```json
 {
@@ -118,6 +164,30 @@ python3 -m deepin_computer_use --screenshot test.png
     }
   }
 }
+```
+
+#### B. DeepSeek Harness (`dsh`)
+
+- **图形界面配置**：进入 **连接器 → 添加 MCP 服务器**，将连接方式切换为 **「本地命令」**，填写：
+  - **名称**：`deepin_cua`
+  - **命令**：`/path/to/linux-computer-use/scripts/run_server.sh`（或 `deepin-computer-use`）
+  - **参数**：留空
+  - **环境变量**（可选）：`WAYLAND_DISPLAY=treeland.socket`、`DISPLAY=:1`、`DCU_HITL_MODE=confirm`
+- **配置文件（`cordis.patch.yml`）**：
+
+```yaml
+- insert:
+  - id: mcp-deepin-computer-use
+    name: '@deepseek-ai/dsh-mcp-client'
+    config:
+      serverName: deepin_cua
+      transport: stdio
+      command: /path/to/linux-computer-use/scripts/run_server.sh
+      args: []
+      env:
+        WAYLAND_DISPLAY: treeland.socket
+        DISPLAY: ':1'
+      toolCallTimeoutMs: 60000
 ```
 
 ---
