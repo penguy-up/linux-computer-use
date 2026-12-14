@@ -130,26 +130,50 @@ uvx --from git+https://github.com/penguy-up/linux-computer-use.git deepin-comput
 
 ---
 
-## 快速上手
+## 安装后配置
 
-### 1. 运行环境体检 (Doctor)
+### 1. 确认桌面会话环境变量
+
+在目标桌面会话终端中确认以下变量：
+
+```bash
+echo "WAYLAND_DISPLAY=$WAYLAND_DISPLAY DISPLAY=$DISPLAY XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+```
+
+Deepin V25 Treeland 默认通常为 `WAYLAND_DISPLAY=treeland.socket`、`DISPLAY=:1`、`XDG_RUNTIME_DIR=/run/user/$(id -u)`。若您的环境不同（如 `wayland-0`），请在下方 MCP 客户端 `env` 中按实际值填写。
+
+### 2. 开启 AT-SPI 无障碍支持（可选，推荐）
+
+如需使用 `get_accessibility_tree`、`set_accessibility_text`、`perform_accessibility_action` 等零抢占语义控制能力，确保系统辅助功能已开启：
+
+```bash
+gsettings set org.gnome.desktop.interface toolkit-accessibility true
+```
+
+### 3. 配置 `/dev/uinput` 硬件鼠标指针权限（可选）
+
+键盘输入、窗口控制、截屏捕获和 AT-SPI 辅助功能树提取**完全无需 root 权限**即可直接工作。如需启用内核级 `/dev/uinput` 绝对坐标模拟指针，运行一次权限配置脚本：
+
+```bash
+./scripts/setup_permissions.sh
+```
+
+> **提示**：使用 `scripts/run_server.sh` 启动时会自动通过 `sg input` 切入 `input` 组（立即生效）；若通过 `deepin-computer-use` 全局命令或 `uvx` 启动，请在运行上述脚本后注销并重新登录桌面会话以加载 `input` 用户组权限。
+
+### 4. 环境体检与截图验证
 
 ```bash
 deepin-computer-use --doctor
 # 或源码目录内：python3 -m deepin_computer_use --doctor
-```
 
-### 2. 截取一张测试图片
-
-```bash
 deepin-computer-use --screenshot test.png
 ```
 
-### 3. 在 MCP 客户端中配置
+### 5. 配置 MCP 客户端
 
-#### A. Claude Desktop / Antigravity / Codex (`mcpServers`)
+#### A. Claude Desktop / Antigravity / Codex / Cursor (`mcpServers`)
 
-已通过 `pip` 安装入口命令时，可直接将 `command` 设为 `deepin-computer-use`；若使用源码目录（推荐，自动处理 `input` 组与 Wayland 环境变量），可指向 `scripts/run_server.sh`：
+- **方式 1（源码目录，`run_server.sh` 推荐）**：自动处理 `input` 用户组与 Wayland 默认环境变量：
 
 ```json
 {
@@ -157,6 +181,27 @@ deepin-computer-use --screenshot test.png
     "deepin-computer-use": {
       "command": "/path/to/linux-computer-use/scripts/run_server.sh",
       "args": [],
+      "env": {
+        "WAYLAND_DISPLAY": "treeland.socket",
+        "DISPLAY": ":1"
+      }
+    }
+  }
+}
+```
+
+- **方式 2（`pip` 全局命令或 `uvx`）**：若已通过 `pip install` 安装，可将 `command` 直接设为 `"deepin-computer-use"`；若使用 `uvx` 零克隆启动，可设为：
+
+```json
+{
+  "mcpServers": {
+    "deepin-computer-use": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/penguy-up/linux-computer-use.git",
+        "deepin-computer-use"
+      ],
       "env": {
         "WAYLAND_DISPLAY": "treeland.socket",
         "DISPLAY": ":1"
@@ -208,18 +253,6 @@ export DCU_TOOL_GROUPS=capture,input,windowing,vision  # 可选：按分组裁�
 
 # 一键导出审计日志与关键帧为单文件 HTML 回放报告
 python3 -m deepin_computer_use --export-audit /tmp/dcu-audit.jsonl --output /tmp/replay.html
-```
-
----
-
-## 硬件鼠标指针权限（可选）
-
-键盘输入、窗口控制、截屏捕获和 AT-SPI 辅助功能树提取**完全无需任何 root 权限**即可直接工作。
-
-如果您需要启用内核级 `/dev/uinput` 绝对坐标模拟指针（直接向内核输入子系统注入硬件鼠标事件），只需运行一次权限配置脚本：
-
-```bash
-./scripts/setup_permissions.sh
 ```
 
 ---

@@ -12,6 +12,22 @@ license = { text = "Apache-2.0" }
 authors = [
     { name = "penguy-up" }
 ]
+keywords = [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "computer-use",
+    "gui-agent",
+    "ai-agent",
+    "linux",
+    "deepin",
+    "wayland",
+    "treeland",
+    "at-spi",
+    "desktop-automation",
+    "dsh",
+    "dsh-plugin",
+]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",

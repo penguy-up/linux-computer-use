@@ -156,28 +156,50 @@ uvx --from git+https://github.com/penguy-up/linux-computer-use.git deepin-comput
 
 ---
 
-## Quick Start
+## Post-Install Configuration
 
-### 1. Diagnostics Check
+### 1. Verify Desktop Session Environment
 
-Run the built-in doctor to inspect your environment:
+In your target desktop terminal, inspect your session variables:
+
+```bash
+echo "WAYLAND_DISPLAY=$WAYLAND_DISPLAY DISPLAY=$DISPLAY XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+```
+
+On Deepin V25 Treeland, defaults are typically `WAYLAND_DISPLAY=treeland.socket`, `DISPLAY=:1`, and `XDG_RUNTIME_DIR=/run/user/$(id -u)`. If your session uses a different socket (e.g. `wayland-0`), pass that value in your MCP client `env`.
+
+### 2. Enable AT-SPI Accessibility (Optional, Recommended)
+
+For zero-hijack semantic tools (`get_accessibility_tree`, `set_accessibility_text`, `perform_accessibility_action`), ensure toolkit accessibility is enabled:
+
+```bash
+gsettings set org.gnome.desktop.interface toolkit-accessibility true
+```
+
+### 3. Configure `/dev/uinput` Pointer Permissions (Optional)
+
+Keyboard input, window management, screenshot capture, and AT-SPI tree inspection require **no root permissions**. To enable the kernel-level `/dev/uinput` absolute pointer, run the one-time setup script:
+
+```bash
+./scripts/setup_permissions.sh
+```
+
+> **Note**: `scripts/run_server.sh` automatically switches into the `input` group via `sg input` (no re-login needed). If you launch via the `deepin-computer-use` CLI or `uvx`, log out and back in once after running the script so your desktop session picks up the `input` group.
+
+### 4. Diagnostics & Screenshot Verification
 
 ```bash
 deepin-computer-use --doctor
 # Or from source: python3 -m deepin_computer_use --doctor
-```
 
-### 2. Capture a Test Screenshot
-
-```bash
 deepin-computer-use --screenshot screenshot.png
 ```
 
-### 3. Configure in MCP Clients
+### 5. Configure MCP Clients
 
-#### A. Claude Desktop / Antigravity / Codex (`mcpServers`)
+#### A. Claude Desktop / Antigravity / Codex / Cursor (`mcpServers`)
 
-You can use the `deepin-computer-use` CLI entrypoint directly, or point to `scripts/run_server.sh` (recommended for automatic `input` group switching and Wayland env defaults):
+- **Option 1 (From source with `run_server.sh`, recommended)**: handles `input` group and Wayland defaults automatically:
 
 ```json
 {
@@ -185,6 +207,27 @@ You can use the `deepin-computer-use` CLI entrypoint directly, or point to `scri
     "deepin-computer-use": {
       "command": "/path/to/linux-computer-use/scripts/run_server.sh",
       "args": [],
+      "env": {
+        "WAYLAND_DISPLAY": "treeland.socket",
+        "DISPLAY": ":1"
+      }
+    }
+  }
+}
+```
+
+- **Option 2 (`pip` CLI or `uvx`)**: if installed via `pip`, set `"command": "deepin-computer-use"`. For zero-clone `uvx`:
+
+```json
+{
+  "mcpServers": {
+    "deepin-computer-use": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/penguy-up/linux-computer-use.git",
+        "deepin-computer-use"
+      ],
       "env": {
         "WAYLAND_DISPLAY": "treeland.socket",
         "DISPLAY": ":1"
@@ -236,18 +279,6 @@ export DCU_TOOL_GROUPS=capture,input,windowing,vision  # Optional: restrict expo
 
 # Export audit log & keyframes as a self-contained HTML replay report
 python3 -m deepin_computer_use --export-audit /tmp/dcu-audit.jsonl --output /tmp/replay.html
-```
-
----
-
-## Pointer & Hardware Permissions (Optional)
-
-Keyboard input, window management, screenshot capture, and AT-SPI tree inspection require **no root permissions**.
-
-If you wish to enable the direct kernel `/dev/uinput` absolute pointer for native hardware-level mouse events, run the one-time helper script:
-
-```bash
-./scripts/setup_permissions.sh
 ```
 
 ---
