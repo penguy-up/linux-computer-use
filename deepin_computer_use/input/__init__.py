@@ -1,6 +1,6 @@
 """Input injection subsystem for Deepin OS V25 (Treeland Wayland)."""
 
-from .keyboard import normalize_key, parse_key_combo, press_key, type_text
+from .keyboard import copy_to_clipboard, get_clipboard, normalize_key, parse_key_combo, press_key, type_text
 from .pointer import (
     CursorGuard,
     get_cursor_position,
@@ -27,6 +27,8 @@ __all__ = [
     "release_all_buttons",
     "press_key",
     "type_text",
+    "get_clipboard",
+    "copy_to_clipboard",
     "normalize_key",
     "parse_key_combo",
 ]

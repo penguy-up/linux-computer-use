@@ -56,6 +56,7 @@ HITL_CONFIRMABLE_TOOLS = (
     "close_window",
     "stop_isolated_app",
     "stop_isolated_desktop",
+    "batch_actions",
 )
 
 _SENSITIVE_ARG_KEYS = ("password", "token", "secret", "passwd", "api_key")
@@ -196,6 +197,29 @@ def evaluate_action_risk(
             if kw in q_low:
                 return _confirm_response(tool_name, f"High-risk UI target keyword '{kw}' in query '{query}'", args)
 
+    if tool_name == "batch_actions":
+        actions = args.get("actions") or []
+        if isinstance(actions, list):
+            for idx, step in enumerate(actions):
+                if not isinstance(step, dict):
+                    continue
+                step_tool = str(step.get("tool", ""))
+                if step_tool == "batch_actions":
+                    continue
+                raw_step_args = step.get("arguments")
+                step_args = (
+                    {k: v for k, v in raw_step_args.items() if k not in ("confirmed", "confirmation_token")}
+                    if isinstance(raw_step_args, dict)
+                    else {}
+                )
+                step_risk = evaluate_action_risk(step_tool, step_args, mode=effective_mode)
+                if step_risk.get("needs_user_confirmation"):
+                    return _confirm_response(
+                        "batch_actions",
+                        f"Step {idx} ({step_tool}): {step_risk.get('reason', '')}",
+                        args,
+                    )
+
     if effective_mode == "strict" and tool_name in _STRICT_ONLY_TOOLS:
         return _confirm_response(tool_name, f"Strict HITL mode requires confirmation for '{tool_name}'", args)
 
@@ -208,8 +232,23 @@ def _redact_args(args: Dict[str, Any], tool_name: str = "", redact_text: bool = 
         k_low = str(k).lower()
         if any(s in k_low for s in _SENSITIVE_ARG_KEYS):
             redacted[k] = "***REDACTED***"
-        elif redact_text and tool_name in ("type_text", "set_accessibility_text") and k_low == "text":
+        elif redact_text and tool_name in ("type_text", "set_accessibility_text", "set_clipboard") and k_low == "text":
             redacted[k] = f"***REDACTED_TEXT(len={len(str(v))})***"
+        elif tool_name == "batch_actions" and k_low == "actions" and isinstance(v, list):
+            redacted_actions: List[Any] = []
+            for item in v:
+                if isinstance(item, dict):
+                    new_item = dict(item)
+                    if isinstance(item.get("arguments"), dict):
+                        new_item["arguments"] = _redact_args(
+                            item["arguments"],
+                            tool_name=str(item.get("tool", "")),
+                            redact_text=redact_text,
+                        )
+                    redacted_actions.append(new_item)
+                else:
+                    redacted_actions.append(item)
+            redacted[k] = redacted_actions
         else:
             redacted[k] = v
     return redacted

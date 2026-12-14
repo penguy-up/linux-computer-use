@@ -155,6 +155,11 @@ def _read_clipboard(socket_path: Optional[str] = None) -> Optional[str]:
     return None
 
 
+def get_clipboard(socket_path: Optional[str] = None) -> Optional[str]:
+    """Read current UTF-8 text from Wayland clipboard."""
+    return _read_clipboard(socket_path=socket_path)
+
+
 def copy_to_clipboard(text: str, socket_path: Optional[str] = None) -> bool:
     """Copy text to Wayland clipboard via native ext_data_control_v1 (or wl-copy / xclip fallback)."""
     try:

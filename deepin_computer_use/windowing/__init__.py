@@ -9,6 +9,7 @@ from .treeland import (
     list_windows,
     maximize_window,
     minimize_window,
+    wait_for_window,
 )
 
 __all__ = [
@@ -20,4 +21,5 @@ __all__ = [
     "close_window",
     "maximize_window",
     "minimize_window",
+    "wait_for_window",
 ]

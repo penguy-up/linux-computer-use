@@ -19,6 +19,8 @@ from .atspi import (
 )
 from .diagnostics import doctor_report, format_doctor_report
 from .input import (
+    copy_to_clipboard,
+    get_clipboard,
     get_cursor_position,
     mouse_click,
     mouse_down,
@@ -40,7 +42,7 @@ from .isolation import (
     stop_isolated_desktop,
 )
 from .safety import HITL_CONFIRMABLE_TOOLS, AuditLogger, evaluate_action_risk
-from .screenshot import capture_screenshot, get_screen_size, map_image_to_logical
+from .screenshot import capture_screenshot, get_screen_size, map_image_to_logical, wait_for_screen_change
 from .tool_handlers import TOOL_HANDLERS
 from .tool_schemas import TOOL_GROUPS, TOOLS_DEFINITIONS, get_enabled_tools
 from .vision import click_element, click_text, find_text_on_screen, get_som_mark, locate_element_on_screen, wait_for_text
@@ -60,6 +62,7 @@ from .windowing import (
     maximize_window,
     minimize_window,
     open_app,
+    wait_for_window,
 )
 
 logger = logging.getLogger("deepin_computer_use")

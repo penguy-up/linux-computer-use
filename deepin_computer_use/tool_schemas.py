@@ -199,6 +199,50 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "wait_for_window",
+        "description": "Poll until a window matching `query` (app_id, title, identifier, or process_name) appears or timeout expires.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Case-insensitive substring to match against app_id, title, identifier, or process_name."},
+                "timeout_ms": {"type": "integer", "description": "Maximum wait time in ms (default: 10000, max: 60000)."},
+                "poll_interval_ms": {"type": "integer", "description": "Polling interval in ms (default: 250)."},
+                "return_screenshot": {"type": "boolean", "description": "If true, attach a fresh screenshot after waiting."},
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "wait_for_screen_change",
+        "description": "Wait until the screen, window, or region visual dHash changes (and optionally settles) using zero-OCR perceptual hashing.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "timeout_ms": {"type": "integer", "description": "Maximum wait time in ms (default: 5000, max: 60000)."},
+                "poll_interval_ms": {"type": "integer", "description": "Polling interval in ms (default: 250)."},
+                "min_distance": {"type": "integer", "description": "Minimum 64-bit dHash Hamming distance to count as a visual change (default: 4)."},
+                "settle_ms": {"type": "integer", "description": "Optional stability duration in ms after change before returning (default: 0)."},
+                "window": {"type": "string", "description": "Optional window app_id, title substring, or identifier."},
+                "output": {"type": "string", "description": "Optional monitor output name."},
+                "crop_rect": {
+                    "type": "object",
+                    "properties": {
+                        "x": {"type": "integer"},
+                        "y": {"type": "integer"},
+                        "width": {"type": "integer"},
+                        "height": {"type": "integer"},
+                    },
+                    "required": ["x", "y", "width", "height"],
+                },
+                "return_screenshot": {"type": "boolean", "description": "If true, attach a fresh screenshot after waiting."},
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
+            },
+        },
+    },
+    {
         "name": "mouse_move",
         "description": "Move the mouse cursor to absolute screen coordinates (x, y).",
         "inputSchema": {
@@ -429,6 +473,58 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                 "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
             },
             "required": ["text"],
+        },
+    },
+    {
+        "name": "get_clipboard",
+        "description": "Read current UTF-8 text from the Wayland clipboard (ext_data_control_v1 / wl-paste).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
+            },
+        },
+    },
+    {
+        "name": "set_clipboard",
+        "description": "Write UTF-8 text to the Wayland clipboard via persistent ext_data_control_v1 (or wl-copy/xclip fallback).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "UTF-8 text to publish to the clipboard."},
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
+            },
+            "required": ["text"],
+        },
+    },
+    {
+        "name": "batch_actions",
+        "description": "Execute a sequence of up to 20 MCP tool actions in one round-trip with optional delay, stop-on-error, and final screenshot.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "actions": {
+                    "type": "array",
+                    "description": "Ordered list of action steps (max 20), each with `tool` and optional `arguments`.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "tool": {"type": "string", "description": "Target MCP tool name (cannot be 'batch_actions')."},
+                            "arguments": {"type": "object", "description": "Arguments dictionary for the target tool."},
+                        },
+                        "required": ["tool"],
+                    },
+                },
+                "stop_on_error": {"type": "boolean", "description": "Stop executing remaining steps if a step returns isError=true (default: true)."},
+                "default_delay_ms": {"type": "integer", "description": "Delay in ms between steps (default: 50, max: 5000)."},
+                "wait_ms": {"type": "integer", "description": "Optional delay in ms after the batch finishes."},
+                "return_screenshot": {"type": "boolean", "description": "If true, attach a fresh screenshot after the batch completes."},
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID inherited by steps."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path inherited by steps."},
+            },
+            "required": ["actions"],
         },
     },
     {
@@ -883,7 +979,7 @@ for _tool in TOOLS_DEFINITIONS:
         }
 
 TOOL_GROUPS: Dict[str, Tuple[str, ...]] = {
-    "capture": ("screenshot", "get_screen_size", "list_displays", "wait", "doctor"),
+    "capture": ("screenshot", "get_screen_size", "list_displays", "wait", "wait_for_screen_change", "doctor"),
     "input": (
         "mouse_move",
         "mouse_click",
@@ -894,6 +990,9 @@ TOOL_GROUPS: Dict[str, Tuple[str, ...]] = {
         "mouse_scroll",
         "press_key",
         "type_text",
+        "get_clipboard",
+        "set_clipboard",
+        "batch_actions",
         "get_cursor_position",
         "get_keyboard_state",
     ),
@@ -905,6 +1004,7 @@ TOOL_GROUPS: Dict[str, Tuple[str, ...]] = {
         "close_window",
         "maximize_window",
         "minimize_window",
+        "wait_for_window",
         "list_workspaces",
         "switch_workspace",
         "compositor_action",

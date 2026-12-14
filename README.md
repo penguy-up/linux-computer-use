@@ -3,7 +3,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Deepin](https://img.shields.io/badge/Deepin%20OS-V25.3.0%20Wayland-0078d7.svg)](https://www.deepin.org/)
 [![Compositor](https://img.shields.io/badge/Compositor-Treeland%20(wlroots)-success.svg)](https://github.com/linuxdeepin/treeland)
-[![Version](https://img.shields.io/badge/version-v1.4.0-green.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-v1.5.0-green.svg)](pyproject.toml)
 
 简体中文 | [English](README.en.md)
 
@@ -46,6 +46,7 @@
 | `close_window` | 通过 `identifier`、`app_id` 或标题关闭指定窗口。 |
 | `maximize_window` | 最大化指定窗口。 |
 | `minimize_window` | 最小化指定窗口。 |
+| `wait_for_window` | 轮询等待匹配 `app_id`、标题、`identifier` 或进程名的窗口出现。 |
 | `list_workspaces` | 通过 `ext_workspace_manager_v1` 列出虚拟工作区及激活状态。 |
 | `switch_workspace` | 按名称、ID、序号或 `prev`/`next` 切换虚拟工作区。 |
 | `compositor_action` | 触发安全的 Treeland 合成器动作（如 `show_desktop`、`toggle_multitask_view`、`workspace_1..12`、`zoom_in/out/reset`）。 |
@@ -57,6 +58,9 @@
 | `mouse_scroll` | 滚动鼠标滚轮（垂直方向或水平方向）。 |
 | `press_key` | 发送单个按键或组合快捷键（支持 `restore_focus` 自动恢复用户焦点）。 |
 | `type_text` | 向输入框输入文本（支持直接传入 `app_name` 与 `element` 走 AT-SPI 语义输入，或设置 `restore_focus` 恢复焦点）。 |
+| `get_clipboard` | 读取当前 Wayland 剪贴板 UTF-8 文本内容。 |
+| `set_clipboard` | 向 Wayland 剪贴板写入 UTF-8 文本（支持 `DCU_AUDIT_REDACT_TEXT=1` 脱敏）。 |
+| `batch_actions` | 在单次请求中顺序执行最多 20 个动作，支持步骤间延迟、遇错即停及 HITL 预检。 |
 | `get_keyboard_state` | 查询全局 Caps Lock 与 Num Lock 锁定状态。 |
 | `find_text` | 基于本地 RapidOCR 在全屏或后台窗口中查找文字并返回逻辑坐标。 |
 | `click_text` | 基于本地 RapidOCR 定位文字并点击中心坐标。 |
@@ -65,6 +69,7 @@
 | `locate_element` | 通过可插拔视觉 Grounding（OmniParser v2 / UI-TARS）按自然语言或图标描述定位控件坐标。 |
 | `click_element` | 通过可插拔视觉 Grounding 定位图标或控件并点击中心坐标。 |
 | `wait` | 等待指定毫秒数（可选附带截图）。 |
+| `wait_for_screen_change` | 基于 64-bit dHash 感知哈希等待屏幕/窗口/区域画面变化（可选 `settle_ms` 稳定等待）。 |
 | `set_accessibility_text` | **【零扰民】** 直接通过 AT-SPI 向控件注入文本，**不移动光标、不切走焦点**。 |
 | `perform_accessibility_action` | **【零扰民】** 直接通过 AT-SPI 触发控件语义动作（点击、展开等），**无需鼠标光标参与**。 |
 | `get_cursor_position` | 获取当前鼠标光标所在坐标。 |

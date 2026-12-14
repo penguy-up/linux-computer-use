@@ -47,3 +47,7 @@
    - **上层生态复用** ✅：已提供零依赖 `trycua/cua` 兼容后端适配器（`deepin_computer_use/adapters/cua_backend.py`，详见 [CUA_ADAPTER.md](CUA_ADAPTER.md)），同时支持直连主桌面与指向隔离虚拟桌面。
    - **安全策略与 HITL** ✅：已落地 `deepin_computer_use/safety.py`，提供 `DCU_HITL_MODE`（`off`/`confirm`/`strict`）高危操作确认钩子（`needs_user_confirmation`）与 `DCU_AUDIT_LOG` JSONL + 关键帧 PNG 操作回放日志。
    - **多架构分发** ✅：已移除仓库内嵌 x86-64 预编译二进制依赖，输出纯 Python `py3-none-any` wheel，原生支持 Deepin 主流架构（`x86_64`、`arm64`、`loongarch64`）。
+4. **v1.5.0 原生剪贴板、智能同步与批量动作编排** ✅
+   - **原生 Wayland 剪贴板工具**：暴露 `get_clipboard` / `set_clipboard` MCP 工具（基于持久化 `ext_data_control_v1` + `wl-paste`/`wl-copy` 兜底），并在 `DeepinCuaInterface` 中补齐 `get_clipboard()` 与 `DCU_AUDIT_REDACT_TEXT=1` 脱敏。
+   - **零 OCR 智能 UI 同步原语**：新增 `wait_for_window`（轮询窗口出现并支持 `desktop_id`/`socket_path` 隔离）与 `wait_for_screen_change`（基于 64-bit dHash 感知哈希检测画面变化与 `settle_ms` 稳定等待，无需 OCR 依赖）。
+   - **原子化多步动作批处理**：新增 `batch_actions`（单次 MCP 往返顺序执行最多 20 个动作，支持 `desktop_id`/`socket_path` 继承、`stop_on_error`、步骤间延迟及 HITL 预检与审计脱敏）。

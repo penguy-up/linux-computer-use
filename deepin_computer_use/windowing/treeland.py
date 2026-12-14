@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..config import WLRCTL_BIN, wayland_env
@@ -275,3 +276,48 @@ def maximize_window(target: str, socket_path: Optional[str] = None) -> bool:
 def minimize_window(target: str, socket_path: Optional[str] = None) -> bool:
     """Minimize a window by app_id or title substring."""
     return _run_toplevel_action("minimize", target, socket_path=socket_path)
+
+
+def wait_for_window(
+    query: str,
+    timeout_ms: int = 10000,
+    poll_interval_ms: int = 250,
+    socket_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Poll list_windows until a window matching `query` appears or timeout expires."""
+    q_low = str(query).strip().lower()
+    if not q_low:
+        raise ValueError("wait_for_window requires a non-empty query")
+
+    timeout_clamped = max(0, min(int(timeout_ms), 60000))
+    poll_clamped = max(50, min(int(poll_interval_ms), 5000))
+
+    t0 = time.monotonic()
+    deadline = t0 + timeout_clamped / 1000.0
+
+    while True:
+        wins = list_windows(socket_path=socket_path) if socket_path else list_windows()
+        for win in wins:
+            haystacks = (
+                str(win.get("app_id") or "").lower(),
+                str(win.get("title") or "").lower(),
+                str(win.get("identifier") or "").lower(),
+                str(win.get("process_name") or "").lower(),
+            )
+            if any(q_low in h for h in haystacks):
+                return {
+                    "found": True,
+                    "query": query,
+                    "elapsed_ms": int((time.monotonic() - t0) * 1000),
+                    "window": win,
+                }
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return {
+                "found": False,
+                "query": query,
+                "elapsed_ms": int((time.monotonic() - t0) * 1000),
+                "window": None,
+            }
+        time.sleep(min(poll_clamped / 1000.0, remaining))

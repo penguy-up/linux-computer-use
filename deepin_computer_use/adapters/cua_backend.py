@@ -8,6 +8,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from ..atspi import get_accessibility_tree
 from ..input import (
+    copy_to_clipboard,
+    get_clipboard,
     get_cursor_position,
     mouse_click,
     mouse_down,
@@ -18,7 +20,6 @@ from ..input import (
     press_key,
     type_text,
 )
-from ..input.keyboard import copy_to_clipboard
 from ..isolation import (
     create_isolated_desktop,
     launch_isolated_app,
@@ -320,6 +321,10 @@ class DeepinCuaInterface:
     async def set_clipboard(self, text: str) -> None:
         """Write UTF-8 text to Wayland clipboard."""
         await asyncio.to_thread(copy_to_clipboard, text, **self._sock_kw())
+
+    async def get_clipboard(self) -> Optional[str]:
+        """Read current UTF-8 text from Wayland clipboard (or None if empty/unavailable)."""
+        return await asyncio.to_thread(get_clipboard, **self._sock_kw())
 
     async def wait(self, ms: int = 1000) -> None:
         await asyncio.sleep(max(0, int(ms)) / 1000.0)

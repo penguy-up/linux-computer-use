@@ -3,7 +3,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Deepin](https://img.shields.io/badge/Deepin%20OS-V25.3.0%20Wayland-0078d7.svg)](https://www.deepin.org/)
 [![Compositor](https://img.shields.io/badge/Compositor-Treeland%20(wlroots)-success.svg)](https://github.com/linuxdeepin/treeland)
-[![Version](https://img.shields.io/badge/version-v1.4.0-green.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-v1.5.0-green.svg)](pyproject.toml)
 
 [简体中文](README.md) | English
 
@@ -72,6 +72,7 @@ Screenshot   Windowing       Input Engine       AT-SPI Tree
 | `close_window` | Request closing a window by `identifier`, `app_id`, or title. |
 | `maximize_window` | Maximize a window. |
 | `minimize_window` | Minimize a window. |
+| `wait_for_window` | Poll until a window matching `app_id`, title, `identifier`, or process name appears. |
 | `list_workspaces` | List virtual workspaces via `ext_workspace_manager_v1`. |
 | `switch_workspace` | Switch workspace by name, id, 1-based index, or `prev`/`next`. |
 | `compositor_action` | Trigger a safe Treeland compositor action (`show_desktop`, `toggle_multitask_view`, `workspace_1..12`, `zoom_in/out/reset`). |
@@ -83,6 +84,9 @@ Screenshot   Windowing       Input Engine       AT-SPI Tree
 | `mouse_scroll` | Scroll vertical or horizontal mouse wheel. |
 | `press_key` | Send key or hotkey combo (supports `restore_focus` for Focus Guard). |
 | `type_text` | Type literal string (supports semantic `app_name`/`element` and `restore_focus`). |
+| `get_clipboard` | Read current UTF-8 text from the Wayland clipboard. |
+| `set_clipboard` | Write UTF-8 text to the Wayland clipboard (supports `DCU_AUDIT_REDACT_TEXT=1` redaction). |
+| `batch_actions` | Execute up to 20 MCP tool actions sequentially in one round-trip with HITL pre-flight checks. |
 | `get_keyboard_state` | Query global Caps Lock and Num Lock state. |
 | `find_text` | Locate text on screen or inside a window via local RapidOCR and return logical coordinates. |
 | `click_text` | Locate text via local RapidOCR and click its center. |
@@ -91,6 +95,7 @@ Screenshot   Windowing       Input Engine       AT-SPI Tree
 | `locate_element` | Locate a UI element or icon by natural-language description via pluggable VisualGrounder (OmniParser v2 / UI-TARS). |
 | `click_element` | Locate a UI element or icon via pluggable VisualGrounder and click its center. |
 | `wait` | Wait for specified milliseconds (optionally returning a screenshot). |
+| `wait_for_screen_change` | Wait for screen, window, or region visual dHash changes (with optional `settle_ms` stability). |
 | `set_accessibility_text` | **[Non-Disruptive]** Set text directly via AT-SPI without stealing focus or moving cursor. |
 | `perform_accessibility_action`| **[Non-Disruptive]** Trigger semantic action (click, toggle) via AT-SPI without moving mouse. |
 | `create_isolated_desktop` | Start an isolated Headless Wayland virtual desktop (`treeland`, `labwc`, `sway`, `weston`). |

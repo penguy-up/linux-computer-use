@@ -142,6 +142,46 @@ async def handle_minimize_window(server: Any, args: Dict[str, Any], deps: Any) -
     }
 
 
+async def handle_wait_for_window(server: Any, args: Dict[str, Any], deps: Any) -> Dict[str, Any]:
+    sock = server._resolve_socket(args)
+    res = await asyncio.to_thread(
+        deps.wait_for_window,
+        args["query"],
+        int(args.get("timeout_ms", 10000)),
+        int(args.get("poll_interval_ms", 250)),
+        **({"socket_path": sock} if sock else {}),
+    )
+    content = [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}]
+    if bool(args.get("return_screenshot", False)):
+        await server._append_wait_and_screenshot(content, args)
+    return {
+        "content": content,
+        "isError": not bool(res.get("found", False)),
+    }
+
+
+async def handle_wait_for_screen_change(server: Any, args: Dict[str, Any], deps: Any) -> Dict[str, Any]:
+    sock = server._resolve_socket(args)
+    res = await asyncio.to_thread(
+        deps.wait_for_screen_change,
+        int(args.get("timeout_ms", 5000)),
+        int(args.get("poll_interval_ms", 250)),
+        int(args.get("min_distance", 4)),
+        int(args.get("settle_ms", 0)),
+        args.get("window"),
+        args.get("output"),
+        args.get("crop_rect"),
+        **({"socket_path": sock} if sock else {}),
+    )
+    content = [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}]
+    if bool(args.get("return_screenshot", False)):
+        await server._append_wait_and_screenshot(content, args)
+    return {
+        "content": content,
+        "isError": not bool(res.get("changed", False)),
+    }
+
+
 async def handle_mouse_move(server: Any, args: Dict[str, Any], deps: Any) -> Dict[str, Any]:
     sock = server._resolve_socket(args)
     x, y = server._resolve_coords(int(args["x"]), int(args["y"]), args, socket_path=sock)
@@ -300,6 +340,114 @@ async def handle_type_text(server: Any, args: Dict[str, Any], deps: Any) -> Dict
     return {
         "content": content,
         "isError": not ok,
+    }
+
+
+async def handle_get_clipboard(server: Any, args: Dict[str, Any], deps: Any) -> Dict[str, Any]:
+    sock = server._resolve_socket(args)
+    text = await asyncio.to_thread(
+        deps.get_clipboard,
+        **({"socket_path": sock} if sock else {}),
+    )
+    return {
+        "content": [
+            {
+                "type": "text",
+                "text": json.dumps({"text": text, "has_text": text is not None}, ensure_ascii=False, indent=2),
+            }
+        ],
+        "isError": False,
+    }
+
+
+async def handle_set_clipboard(server: Any, args: Dict[str, Any], deps: Any) -> Dict[str, Any]:
+    text = str(args["text"])
+    sock = server._resolve_socket(args)
+    ok = await asyncio.to_thread(
+        deps.copy_to_clipboard,
+        text,
+        **({"socket_path": sock} if sock else {}),
+    )
+    return {
+        "content": [
+            {
+                "type": "text",
+                "text": json.dumps({"success": bool(ok), "length": len(text)}, ensure_ascii=False, indent=2),
+            }
+        ],
+        "isError": not bool(ok),
+    }
+
+
+async def handle_batch_actions(server: Any, args: Dict[str, Any], deps: Any) -> Dict[str, Any]:
+    actions = args.get("actions")
+    if not isinstance(actions, list) or not actions:
+        raise ValueError("batch_actions requires a non-empty 'actions' list")
+    if len(actions) > 20:
+        raise ValueError("batch_actions supports at most 20 actions per call")
+
+    stop_on_error = bool(args.get("stop_on_error", True))
+    delay_ms = max(0, min(int(args.get("default_delay_ms", 50)), 5000))
+
+    validated_steps: List[tuple[str, Dict[str, Any]]] = []
+    for idx, step in enumerate(actions):
+        if not isinstance(step, dict):
+            raise ValueError(f"Action step {idx} must be an object")
+        step_tool = step.get("tool")
+        if not isinstance(step_tool, str) or not step_tool.strip():
+            raise ValueError(f"Action step {idx} requires a non-empty string 'tool'")
+        step_tool = step_tool.strip()
+        if step_tool == "batch_actions":
+            raise ValueError("Nested 'batch_actions' is not allowed")
+        if step_tool not in server.tools:
+            raise ValueError(f"Unknown or disabled tool in step {idx}: '{step_tool}'")
+        raw_step_args = step.get("arguments")
+        if raw_step_args is not None and not isinstance(raw_step_args, dict):
+            raise ValueError(f"Action step {idx} 'arguments' must be an object")
+        step_args = dict(raw_step_args or {})
+        if args.get("desktop_id") and "desktop_id" not in step_args:
+            step_args["desktop_id"] = args["desktop_id"]
+        if args.get("socket_path") and "socket_path" not in step_args:
+            step_args["socket_path"] = args["socket_path"]
+        validated_steps.append((step_tool, step_args))
+
+    step_results: List[Dict[str, Any]] = []
+    any_error = False
+    total = len(validated_steps)
+
+    for idx, (step_tool, step_args) in enumerate(validated_steps):
+        try:
+            res = await server.execute_tool(step_tool, step_args)
+            is_err = bool(res.get("isError", False))
+            text_parts = [c.get("text", "") for c in res.get("content", []) if c.get("type") == "text"]
+            summary = " | ".join(text_parts)[:300]
+        except Exception as exc:
+            is_err = True
+            summary = str(exc)[:300]
+        step_results.append({
+            "index": idx,
+            "tool": step_tool,
+            "isError": is_err,
+            "summary": summary,
+        })
+        if is_err:
+            any_error = True
+            if stop_on_error:
+                break
+        if delay_ms > 0 and idx < total - 1 and step_tool != "wait":
+            await asyncio.sleep(delay_ms / 1000.0)
+
+    payload = {
+        "total": total,
+        "completed": len(step_results),
+        "any_error": any_error,
+        "results": step_results,
+    }
+    content = [{"type": "text", "text": json.dumps(payload, ensure_ascii=False, indent=2)}]
+    await server._append_wait_and_screenshot(content, args)
+    return {
+        "content": content,
+        "isError": any_error,
     }
 
 
@@ -648,6 +796,8 @@ TOOL_HANDLERS: Dict[str, ToolHandler] = {
     "close_window": handle_close_window,
     "maximize_window": handle_maximize_window,
     "minimize_window": handle_minimize_window,
+    "wait_for_window": handle_wait_for_window,
+    "wait_for_screen_change": handle_wait_for_screen_change,
     "mouse_move": handle_mouse_move,
     "mouse_click": handle_mouse_click,
     "mouse_down": handle_mouse_down,
@@ -657,6 +807,9 @@ TOOL_HANDLERS: Dict[str, ToolHandler] = {
     "mouse_scroll": handle_mouse_scroll,
     "press_key": handle_press_key,
     "type_text": handle_type_text,
+    "get_clipboard": handle_get_clipboard,
+    "set_clipboard": handle_set_clipboard,
+    "batch_actions": handle_batch_actions,
     "wait": handle_wait,
     "set_accessibility_text": handle_set_accessibility_text,
     "get_cursor_position": handle_get_cursor_position,

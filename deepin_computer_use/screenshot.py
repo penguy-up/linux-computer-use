@@ -602,3 +602,97 @@ def capture_screenshot(
     }
     result.update(extra_meta)
     return result
+
+
+def wait_for_screen_change(
+    timeout_ms: int = 5000,
+    poll_interval_ms: int = 250,
+    min_distance: int = 4,
+    settle_ms: int = 0,
+    window: Optional[str] = None,
+    output: Optional[str] = None,
+    crop_rect: Optional[Dict[str, int]] = None,
+    socket_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Wait until screen/window/region visual dHash changes (and optionally settles)."""
+    from .vision.ocr import compute_frame_dhash, hamming_distance
+
+    timeout_clamped = max(0, min(int(timeout_ms), 60000))
+    poll_clamped = max(50, min(int(poll_interval_ms), 5000))
+    min_dist_clamped = max(1, min(int(min_distance), 64))
+    settle_clamped = max(0, min(int(settle_ms), 10000))
+
+    def _grab_dhash() -> int:
+        res = capture_screenshot(
+            max_width=640,
+            max_height=360,
+            output_format="jpeg",
+            quality=60,
+            include_cursor=False,
+            window=window,
+            output=output,
+            crop_rect=crop_rect,
+            **({"socket_path": socket_path} if socket_path else {}),
+        )
+        raw = base64.b64decode(res["base64_data"])
+        with Image.open(io.BytesIO(raw)) as frame_img:
+            return compute_frame_dhash(frame_img)
+
+    global _last_screenshot_mapping
+    prev_mapping = dict(_last_screenshot_mapping)
+
+    t0 = time.monotonic()
+    deadline = t0 + timeout_clamped / 1000.0
+    changed = False
+    settled = False
+    peak_distance = 0
+    frames_checked = 0
+
+    try:
+        base_hash = _grab_dhash()
+        prev_hash = base_hash
+        frames_checked = 1
+        stable_since: Optional[float] = None
+
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(poll_clamped / 1000.0, remaining))
+
+            cur_hash = _grab_dhash()
+            frames_checked += 1
+            now = time.monotonic()
+            dist = hamming_distance(base_hash, cur_hash)
+            peak_distance = max(peak_distance, dist)
+
+            if not changed and dist >= min_dist_clamped:
+                changed = True
+                if settle_clamped <= 0:
+                    settled = True
+                    break
+                stable_since = now
+                prev_hash = cur_hash
+                continue
+
+            if changed and settle_clamped > 0:
+                step_dist = hamming_distance(prev_hash, cur_hash)
+                if step_dist < min_dist_clamped:
+                    if stable_since is None:
+                        stable_since = now
+                    if (now - stable_since) * 1000.0 >= settle_clamped:
+                        settled = True
+                        break
+                else:
+                    stable_since = now
+                prev_hash = cur_hash
+    finally:
+        _last_screenshot_mapping = prev_mapping
+
+    return {
+        "changed": changed,
+        "settled": settled,
+        "distance": peak_distance,
+        "elapsed_ms": int((time.monotonic() - t0) * 1000),
+        "frames_checked": frames_checked,
+    }
