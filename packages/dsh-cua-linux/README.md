@@ -14,18 +14,32 @@ Native Linux (Deepin 25 / Treeland Wayland + AT-SPI2) Computer Use Agent (CUA) p
 ## Requirements / 环境要求
 
 - Linux Wayland desktop (Deepin 25 / Treeland recommended)
-- Python >= 3.10 with `python3 -m deepin_computer_use.dsh_helper` dependencies (`Pillow`, `evdev`, `python3-gi`, `gir1.2-atspi-2.0`)
+- Python `>= 3.10` with `deepin-computer-use` (`Pillow`, `evdev`, `python3-gi`, `gir1.2-atspi-2.0`)
 - DeepSeek Harness (`@deepseek-ai/dsh` `>= 0.3.0-rc.2`)
 
 ## Installation / 安装
 
-1. Clone this repository and ensure `scripts/dsh_cua_helper.sh` is executable:
+### Option 1: One-Click Install from GitHub Release (Recommended / 推荐)
+
+1. Install the Python runtime backend:
 
 ```bash
-git clone https://github.com/penguy-up/linux-computer-use.git
+pip install "git+https://github.com/penguy-up/linux-computer-use.git"
+# Recommended on Deepin/Debian for AT-SPI2 accessibility trees:
+sudo apt install python3-gi gir1.2-atspi-2.0
 ```
 
-2. Link `@penguy-up/dsh-cua-linux` into your DSH profile (e.g. `~/.dsh/profiles/web/package.json`):
+2. Install the prebuilt plugin tarball via `dsh plugin add`:
+
+```bash
+dsh plugin add https://github.com/penguy-up/linux-computer-use/releases/download/v1.6.0/penguy-up-dsh-cua-linux-0.1.0.tgz
+```
+
+3. Restart your DeepSeek Harness service/app, then open **Settings → Plugins → Computer Use** to verify system status.
+
+### Option 2: Local Source Link (Development / 本地开发)
+
+1. Clone the repository and link `packages/dsh-cua-linux` in your DSH profile `package.json`:
 
 ```json
 {
@@ -42,13 +56,23 @@ git clone https://github.com/penguy-up/linux-computer-use.git
 }
 ```
 
-3. Install and restart DSH:
+2. Run `pnpm install --offline --no-frozen-lockfile` in the profile directory and restart DeepSeek Harness.
+
+## Post-Install Setup & Diagnostics / 环境配置与体检
 
 ```bash
-cd ~/.dsh/profiles/web && pnpm install --offline --no-frozen-lockfile
-~/.dsh/restart.sh
+# Enable AT-SPI2 accessibility (recommended for Level 4 background control)
+gsettings set org.gnome.desktop.interface toolkit-accessibility true
+
+# Optional: grant /dev/uinput access for hardware absolute pointer
+./scripts/setup_permissions.sh
+
+# Verify Wayland protocols, AT-SPI2, and permissions
+deepin-computer-use --doctor
 ```
 
-## Cordis Bundle
+## Notes / 注意事项
 
-Declared via `dsh.bundle.patch` (`./cordis.patch.yml`), which enables `ui-cua` on Linux and mounts `cua-linux` (`@penguy-up/dsh-cua-linux`) with `agentPreset: ptc` and `offerSkill: true`.
+- **4-Level Disruption**: Prefer Level 4 AT-SPI2 (`invoke`, `setValue`, `selectText`) before foreground activation (`app.activate()`) or system input (`useSystemInput: true`).
+- **Minimized Windows**: On Treeland Wayland, minimized windows suspend frame composition and return `WINDOW_MINIMIZED` on `screenshot()`; call `window.show()` first if needed.
+- **Cordis Bundle**: Declared via `dsh.bundle.patch` (`./cordis.patch.yml`), enabling `ui-cua` on Linux and mounting `cua-linux` (`@penguy-up/dsh-cua-linux`) with `agentPreset: ptc` and `offerSkill: true`.

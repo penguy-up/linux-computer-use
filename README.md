@@ -1,15 +1,119 @@
-# Deepin Computer Use MCP 服务
+# Deepin Computer Use（Linux Wayland / Treeland CUA 底座）
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Deepin](https://img.shields.io/badge/Deepin%20OS-V25.3.0%20Wayland-0078d7.svg)](https://www.deepin.org/)
+[![CI](https://github.com/penguy-up/linux-computer-use/actions/workflows/ci.yml/badge.svg)](https://github.com/penguy-up/linux-computer-use/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/penguy-up/linux-computer-use?color=green)](https://github.com/penguy-up/linux-computer-use/releases)
+[![Deepin](https://img.shields.io/badge/Deepin%20OS-V25%20Wayland-0078d7.svg)](https://www.deepin.org/)
 [![Compositor](https://img.shields.io/badge/Compositor-Treeland%20(wlroots)-success.svg)](https://github.com/linuxdeepin/treeland)
-[![Version](https://img.shields.io/badge/version-v1.6.0-green.svg)](pyproject.toml)
 
 简体中文 | [English](README.en.md)
 
-专门针对 **Deepin OS V25.3.0** 及其 **Treeland** Wayland 合成器深度定制的 [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) **Computer Use（计算机交互操作）** 服务。
+面向 **Deepin OS V25（Treeland Wayland 合成器）** 的「一核多壳 · 人机共存」**Computer Use（桌面交互）运行时**。
 
-本项目借鉴了 [ilysenko/codex-desktop-linux](https://github.com/ilysenko/codex-desktop-linux) 的整体架构理念，与 [linuxdeepin/treeland](https://github.com/linuxdeepin/treeland) 的 Wayland 原生协议完成深度集成，并针对 Agent 自动化交互中**“不与用户争抢物理鼠标与键盘焦点”**的核心需求提供了完整的原生防抢占与语义直达方案。
+本项目采用纯 Python 原生实现 Wayland / Treeland 协议与 AT-SPI2 语义控制（`py3-none-any`，免编译二进制），针对 Agent 自动化中**“不与用户争抢物理鼠标与键盘焦点”**的核心需求提供完整的防抢占、隔离虚拟桌面与安全护栏，并对外提供三种一等接入形态：
+
+- **🔌 [DeepSeek Harness 原生 CUA 插件](packages/dsh-cua-linux/README.md)**（`@penguy-up/dsh-cua-linux`）：直接对接 `@deepseek-ai/dsh-cua`，开箱解锁 `cua_run_code` 持久化对象、按应用授权弹窗、Wayland 后台单窗抓帧、AT-SPI2 Level 4 语义操作与 `heldInputs` 异常自动释放。
+- **🧰 标准 MCP Server**（`deepin-computer-use`）：46 个开箱即用工具，兼容 Claude Desktop、Antigravity、Cursor、Codex 与 DeepSeek Harness。
+- **🧩 `trycua/cua` 兼容适配器**：零依赖 `DeepinCuaInterface` / `DeepinCuaComputer`（详见 [docs/CUA_ADAPTER.md](docs/CUA_ADAPTER.md)）。
+
+```mermaid
+flowchart LR
+  DSH["DeepSeek Harness<br/>(@penguy-up/dsh-cua-linux)"] --> Helper["dsh_helper<br/>(NDJSON stdio)"]
+  MCP["MCP Clients<br/>(Claude / Cursor / Antigravity / DSH)"] --> Server["MCP Server<br/>(deepin-computer-use)"]
+  CUA["trycua/cua<br/>(DeepinCuaInterface)"] --> Core
+  Helper --> Core["deepin_computer_use 运行时"]
+  Server --> Core
+  Core --> Wayland["Treeland Wayland<br/>ext_image_copy_capture / toplevel_v3 / virtual_keyboard / data_control"]
+  Core --> ATSPI["AT-SPI 2.0 + /dev/uinput<br/>语义直达 + 绝对坐标指针"]
+  Core --> Vision["RapidOCR + SoM + Grounding<br/>本地文字定位 / 编号标注"]
+  Core --> Iso["Headless 虚拟桌面 + bwrap<br/>完全绝缘后台执行"]
+```
+
+---
+
+## 快速开始
+
+### 方式 A：DeepSeek Harness 原生 CUA 插件（推荐）
+
+1. **安装 Python 运行时后端**（确保 `python3 >= 3.10`）：
+
+```bash
+pip install "git+https://github.com/penguy-up/linux-computer-use.git"
+# 如需 AT-SPI 语义树（推荐，Deepin/Debian 系统）：
+sudo apt install python3-gi gir1.2-atspi-2.0
+```
+
+2. **一键安装 DSH 插件**（从 [GitHub Releases](https://github.com/penguy-up/linux-computer-use/releases) 获取预构建 `.tgz`）：
+
+```bash
+dsh plugin add https://github.com/penguy-up/linux-computer-use/releases/download/v1.6.0/penguy-up-dsh-cua-linux-0.1.0.tgz
+```
+
+3. **重启 DeepSeek Harness 服务/应用**后，即可在 **设置 → 插件 → 自动电脑操作** 中管理权限，并在对话中使用原生 `cua` / `cua_run_code`。详见 [packages/dsh-cua-linux/README.md](packages/dsh-cua-linux/README.md)。
+
+---
+
+### 方式 B：通用 MCP 服务接入
+
+#### 1. 安装（三选一）
+
+```bash
+# 方式 1：源码安装（推荐，完整支持 AT-SPI 与 scripts/run_server.sh 自动切组）
+git clone https://github.com/penguy-up/linux-computer-use.git
+cd linux-computer-use
+pip install -e ".[ocr]"   # 或基础安装: pip install -e .
+
+# 方式 2：pip 全局命令
+pip install "deepin-computer-use[ocr] @ git+https://github.com/penguy-up/linux-computer-use.git"
+
+# 方式 3：uvx 零克隆体验（隔离环境不含系统 python3-gi，AT-SPI 自动优雅降级）
+uvx --from git+https://github.com/penguy-up/linux-computer-use.git deepin-computer-use --doctor
+```
+
+#### 2. 配置客户端
+
+<details>
+<summary>点击展开：Claude Desktop / Antigravity / Codex / Cursor / DeepSeek Harness MCP 配置</summary>
+
+- **Claude Desktop / Antigravity / Codex / Cursor (`mcpServers`)**
+
+```json
+{
+  "mcpServers": {
+    "deepin-computer-use": {
+      "command": "/path/to/linux-computer-use/scripts/run_server.sh",
+      "args": [],
+      "env": {
+        "WAYLAND_DISPLAY": "treeland.socket",
+        "DISPLAY": ":1"
+      }
+    }
+  }
+}
+```
+
+> 若通过 `pip` 安装，可将 `"command"` 改为 `"deepin-computer-use"`；若使用 `uvx`，可设 `"command": "uvx"`、`"args": ["--from", "git+https://github.com/penguy-up/linux-computer-use.git", "deepin-computer-use"]`。
+
+- **DeepSeek Harness (`dsh` MCP 接入)**
+  - **图形界面**：**连接器 → 添加 MCP 服务器 → 本地命令**，命令填 `/path/to/linux-computer-use/scripts/run_server.sh`（或 `deepin-computer-use`），环境变量可选 `WAYLAND_DISPLAY=treeland.socket`、`DISPLAY=:1`、`DCU_HITL_MODE=confirm`。
+  - **配置文件（`cordis.patch.yml`）**：
+
+```yaml
+- insert:
+  - id: mcp-deepin-computer-use
+    name: '@deepseek-ai/dsh-mcp-client'
+    config:
+      serverName: deepin_cua
+      transport: stdio
+      command: /path/to/linux-computer-use/scripts/run_server.sh
+      args: []
+      env:
+        WAYLAND_DISPLAY: treeland.socket
+        DISPLAY: ':1'
+      toolCallTimeoutMs: 60000
+```
+
+</details>
 
 ---
 
@@ -21,20 +125,17 @@
 - **📐 归一化坐标与轻量动作回传**：坐标工具支持 `coordinate_space="normalized"`（`0–1000` 空间自动映射至目标桌面/虚拟屏逻辑分辨率），动作工具支持 `return_screenshot=true` 以轻量 JPEG 实时回传画面。
 - **🛡️ 零抢占 / 不扰民模式 (Non-Disruptive Mode)**：
   - **AT-SPI 纯语义输入与点击**：通过 `set_accessibility_text` 与 `perform_accessibility_action`，直接经由 D-Bus 接口在后台向目标控件写入文本或触发动作，**完全不移动物理鼠标，不抢夺键盘焦点**。
-  - **光标保护机制 (Cursor Guard)**：物理点击与拖拽支持 `restore_cursor` 参数，在毫秒级瞬态动作完成后瞬间将物理鼠标指针复原回原坐标，绝不打乱用户当前鼠标轨迹。
-  - **焦点保护机制 (Focus Guard)**：击键与文本输入支持 `restore_focus` 参数，操作完成后自动将桌面焦点切回用户原本正在输入的窗口。
-  - **Headless 虚拟桌面与 `bwrap` 沙箱**：提供 `create_isolated_desktop` / `list_isolated_desktops` / `stop_isolated_desktop`（支持 Treeland Headless、`labwc`、`sway`、`weston`）与 `launch_isolated_app(sandbox=True)`，实现 `desktop_id` / `socket_path` 全链路隔离，彻底与当前宿主桌面绝缘。
-- **🔒 HITL 安全护栏与审计回放**：支持 `DCU_HITL_MODE`（`off` / `confirm` / `strict`）高危操作确认钩子（需确认时返回 `needs_user_confirmation=true`，经用户确认后带 `confirmed=true` 重放），以及 `DCU_AUDIT_LOG` JSONL 操作日志与 `DCU_AUDIT_KEYFRAMES=1` 关键帧落盘回放。
-- **🔌 兼容 `trycua/cua` 生态适配器**：内置零依赖 `DeepinCuaInterface` / `DeepinCuaComputer`（详见 [docs/CUA_ADAPTER.md](docs/CUA_ADAPTER.md)），支持直连主桌面或指向隔离虚拟桌面。
-- **⌨️ 持久化 Wayland 虚拟键盘与原生剪贴板**：纯 Python 持久化连接 `zwp_virtual_keyboard_manager_v1`（零 fork + 首键丢失预热）与 `ext_data_control_manager_v1`（毫秒级中文粘贴与剪贴板自动还原），支持 `treeland_keyboard_state_notify_v1`（Caps/Num Lock 状态感知），并保留 `wtype` / `wl-copy` 回退。
-- **🖱️ 高精度鼠标与指针控制**：支持基于 `/dev/uinput` 的绝对坐标指针设备，将逻辑桌面像素精确映射到屏幕，并具备 `ydotool` 与 XWayland `xdotool` 回退机制。
-- **♿ AT-SPI 无障碍组件树提取**：集成 Linux AT-SPI 2.0，可遍历当前系统及目标应用的 UI 控件树、获取控件边界坐标、获取当前前台激活窗口（`get_active_window`）。
-- **🩺 自带 Doctor 系统诊断**：提供 CLI 和 MCP 工具级别的自检报告，覆盖操作系统、Treeland 合成器、Wayland 协议可用性、权限状态和辅助功能总线。
-- **📦 纯 Python 多架构分发（`x86_64` / `arm64` / `loongarch64`）**：全链路采用原生 Python Wayland 协议，不捆绑平台预编译二进制（`py3-none-any`）；如需旧版命令行兜底，可通过 `apt install grim wl-clipboard` 按需安装。
+  - **光标保护与焦点保护**：物理点击/拖拽支持 `restore_cursor` 瞬态复位；击键/输入支持 `restore_focus` 自动恢复原焦点窗口。
+  - **Headless 虚拟桌面与 `bwrap` 沙箱**：提供 `create_isolated_desktop` / `launch_isolated_app(sandbox=True)`（支持 Treeland Headless、`labwc`、`sway`、`weston`），实现 `desktop_id` / `socket_path` 全链路隔离，彻底与宿主桌面绝缘。
+- **🔒 HITL 安全护栏与审计回放**：支持 `DCU_HITL_MODE`（`off` / `confirm` / `strict`）高危操作确认钩子（`needs_user_confirmation=true`），以及 `DCU_AUDIT_LOG` JSONL 日志与 `DCU_AUDIT_KEYFRAMES=1` 关键帧 HTML 回放报告。
+- **⌨️ 持久化 Wayland 虚拟键盘、原生剪贴板与绝对坐标指针**：纯 Python 持久化连接 `zwp_virtual_keyboard_manager_v1`（零 fork + 首键丢失预热 + 独立 `sendKeyEvent`）与 `ext_data_control_manager_v1`（毫秒级中文粘贴与剪贴板自动还原），配合 `/dev/uinput` 绝对坐标指针设备，支持 `x86_64` / `arm64` / `loongarch64` 多架构零编译分发。
 
 ---
 
-## 支持的 MCP Tools
+## 支持的 MCP Tools（46 个）
+
+<details>
+<summary>点击展开完整 MCP 工具清单（截图 / 窗口 / 键鼠 / 视觉 OCR / 无障碍 / 隔离虚拟桌面 / 诊断）</summary>
 
 | 工具名称 | 描述 |
 | :--- | :--- |
@@ -85,185 +186,42 @@
 | `stop_isolated_app` | 终止指定的隔离应用。 |
 | `doctor` | 输出系统与 Treeland 环境的健康度诊断报告。 |
 
----
-
-## 安装说明
-
-### 环境要求
-
-- **操作系统**：Deepin OS V25（Treeland Wayland 合成器）
-- **Python**：`>= 3.10`
-- **系统依赖（可选）**：
-  - AT-SPI 无障碍树与纯语义输入依赖系统 GI 绑定：`sudo apt install python3-gi gir1.2-atspi-2.0`
-  - 旧版命令行兜底（通常无需安装）：`sudo apt install grim wl-clipboard`
-
-### 方式一：源码安装（推荐，完整支持 AT-SPI 与 `run_server.sh`）
-
-```bash
-git clone https://github.com/penguy-up/linux-computer-use.git
-cd linux-computer-use
-
-# 基础安装（仅 Pillow + evdev）
-pip install -e .
-
-# 或含本地 RapidOCR 引擎（推荐，启用 find_text / click_text / wait_for_text）
-pip install -e ".[ocr]"
-```
-
-### 方式二：通过 `pip` 直接从 GitHub 安装
-
-安装后可直接使用全局命令 `deepin-computer-use` 启动：
-
-```bash
-pip install "git+https://github.com/penguy-up/linux-computer-use.git"
-# 如需本地 OCR：
-# pip install "deepin-computer-use[ocr] @ git+https://github.com/penguy-up/linux-computer-use.git"
-```
-
-### 方式三：使用 `uvx` 零克隆直接运行
-
-```bash
-uvx --from git+https://github.com/penguy-up/linux-computer-use.git deepin-computer-use --doctor
-```
-
-> **提示**：`uvx` 会在隔离的虚拟环境中运行，不包含系统级 `python3-gi`（AT-SPI 语义树会优雅降级为不可用，其余截图、窗口、键鼠与 OCR 能力均正常可用）。如需完整 AT-SPI 与 `sg input` 自动切组，推荐使用**方式一**并配合 `scripts/run_server.sh`。
+</details>
 
 ---
 
-## 安装后配置
+## 系统环境与权限配置
 
-### 1. 确认桌面会话环境变量
-
-在目标桌面会话终端中确认以下变量：
+1. **确认桌面会话环境变量**（Deepin V25 Treeland 默认通常为 `WAYLAND_DISPLAY=treeland.socket`、`DISPLAY=:1`、`XDG_RUNTIME_DIR=/run/user/$(id -u)`）：
 
 ```bash
 echo "WAYLAND_DISPLAY=$WAYLAND_DISPLAY DISPLAY=$DISPLAY XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
 ```
 
-Deepin V25 Treeland 默认通常为 `WAYLAND_DISPLAY=treeland.socket`、`DISPLAY=:1`、`XDG_RUNTIME_DIR=/run/user/$(id -u)`。若您的环境不同（如 `wayland-0`），请在下方 MCP 客户端 `env` 中按实际值填写。
-
-### 2. 开启 AT-SPI 无障碍支持（可选，推荐）
-
-如需使用 `get_accessibility_tree`、`set_accessibility_text`、`perform_accessibility_action` 等零抢占语义控制能力，确保系统辅助功能已开启：
+2. **开启 AT-SPI 无障碍支持**（可选，推荐——启用零抢占语义控制）：
 
 ```bash
 gsettings set org.gnome.desktop.interface toolkit-accessibility true
 ```
 
-### 3. 配置 `/dev/uinput` 硬件鼠标指针权限（可选）
-
-键盘输入、窗口控制、截屏捕获和 AT-SPI 辅助功能树提取**完全无需 root 权限**即可直接工作。如需启用内核级 `/dev/uinput` 绝对坐标模拟指针，运行一次权限配置脚本：
+3. **配置 `/dev/uinput` 硬件鼠标指针权限**（可选；键盘、窗口、截屏与 AT-SPI 无需额外权限）：
 
 ```bash
 ./scripts/setup_permissions.sh
 ```
 
-> **提示**：使用 `scripts/run_server.sh` 启动时会自动通过 `sg input` 切入 `input` 组（立即生效）；若通过 `deepin-computer-use` 全局命令或 `uvx` 启动，请在运行上述脚本后注销并重新登录桌面会话以加载 `input` 用户组权限。
+> 使用 `scripts/run_server.sh` 或 `scripts/dsh_cua_helper.sh` 会自动通过 `sg input` 切入 `input` 组；若直接通过全局命令 `deepin-computer-use` 启动，请在运行脚本后注销并重新登录以加载 `input` 组权限。
 
-### 4. 环境体检与截图验证
+4. **环境体检与截图验证**：
 
 ```bash
 deepin-computer-use --doctor
-# 或源码目录内：python3 -m deepin_computer_use --doctor
-
 deepin-computer-use --screenshot test.png
-```
-
-### 5. 配置 MCP 客户端
-
-#### A. Claude Desktop / Antigravity / Codex / Cursor (`mcpServers`)
-
-- **方式 1（源码目录，`run_server.sh` 推荐）**：自动处理 `input` 用户组与 Wayland 默认环境变量：
-
-```json
-{
-  "mcpServers": {
-    "deepin-computer-use": {
-      "command": "/path/to/linux-computer-use/scripts/run_server.sh",
-      "args": [],
-      "env": {
-        "WAYLAND_DISPLAY": "treeland.socket",
-        "DISPLAY": ":1"
-      }
-    }
-  }
-}
-```
-
-- **方式 2（`pip` 全局命令或 `uvx`）**：若已通过 `pip install` 安装，可将 `command` 直接设为 `"deepin-computer-use"`；若使用 `uvx` 零克隆启动，可设为：
-
-```json
-{
-  "mcpServers": {
-    "deepin-computer-use": {
-      "command": "uvx",
-      "args": [
-        "--from",
-        "git+https://github.com/penguy-up/linux-computer-use.git",
-        "deepin-computer-use"
-      ],
-      "env": {
-        "WAYLAND_DISPLAY": "treeland.socket",
-        "DISPLAY": ":1"
-      }
-    }
-  }
-}
-```
-
-#### B. DeepSeek Harness (`dsh`)
-
-- **方式一：原生 Computer Use 插件（`@penguy-up/dsh-cua-linux`，推荐）**
-
-  直接对接 `@deepseek-ai/dsh-cua` 原生管道，在 Linux（Deepin 25 / Treeland Wayland + AT-SPI2）上启用与 macOS/Windows 一致的原生 CUA 体验（`cua_run_code` 持久化对象、按应用授权弹窗、Wayland 后台单窗口抓帧、AT-SPI2 Level 4 零打扰语义操作、`heldInputs` 跨回合按键追踪与异常自动释放）。
-
-  在目标 DSH Profile（如 `~/.dsh/profiles/web/package.json`）中添加依赖并加入 `dsh.profile.bundles`：
-
-  ```json
-  {
-    "dependencies": {
-      "@penguy-up/dsh-cua-linux": "link:/path/to/linux-computer-use/packages/dsh-cua-linux"
-    },
-    "dsh": {
-      "profile": {
-        "bundles": [
-          "@penguy-up/dsh-cua-linux"
-        ]
-      }
-    }
-  }
-  ```
-
-  执行 `pnpm install --offline --no-frozen-lockfile` 并运行 `~/.dsh/restart.sh` 重启即可生效。详见 [packages/dsh-cua-linux/README.md](packages/dsh-cua-linux/README.md)。
-
-- **方式二：MCP 服务接入**
-  - **图形界面配置**：进入 **连接器 → 添加 MCP 服务器**，将连接方式切换为 **「本地命令」**，填写：
-    - **名称**：`deepin_cua`
-    - **命令**：`/path/to/linux-computer-use/scripts/run_server.sh`（或 `deepin-computer-use`）
-    - **参数**：留空
-    - **环境变量**（可选）：`WAYLAND_DISPLAY=treeland.socket`、`DISPLAY=:1`、`DCU_HITL_MODE=confirm`
-  - **配置文件（`cordis.patch.yml`）**：
-
-```yaml
-- insert:
-  - id: mcp-deepin-computer-use
-    name: '@deepseek-ai/dsh-mcp-client'
-    config:
-      serverName: deepin_cua
-      transport: stdio
-      command: /path/to/linux-computer-use/scripts/run_server.sh
-      args: []
-      env:
-        WAYLAND_DISPLAY: treeland.socket
-        DISPLAY: ':1'
-      toolCallTimeoutMs: 60000
 ```
 
 ---
 
 ## HITL 安全护栏、审计日志与可选配置
-
-可通过环境变量启用敏感操作人工确认（Human-in-the-Loop）、全链路审计回放、可插拔视觉 Grounding 与工具分组裁剪：
 
 ```bash
 export DCU_HITL_MODE=confirm          # off (默认) | confirm (高危快捷键/破坏性命令/支付删除关键词) | strict (额外拦截关闭窗口与停止隔离会话)
@@ -281,13 +239,25 @@ python3 -m deepin_computer_use --export-audit /tmp/dcu-audit.jsonl --output /tmp
 
 ---
 
-## 运行单元测试
+## 常见问题排查
+
+| 现象 | 原因 | 解决方法 |
+| :--- | :--- | :--- |
+| 鼠标点击无响应或报 `/dev/uinput` 权限不足 | 当前进程未加入 `input` 用户组 | 运行 `./scripts/setup_permissions.sh`，并使用 `scripts/run_server.sh` 或重新登录桌面。 |
+| `get_accessibility_tree` 返回空或节点极少 | 系统未开启无障碍或目标为 Electron/自绘应用 | 执行 `gsettings set org.gnome.desktop.interface toolkit-accessibility true`；自绘应用可结合 `find_text` / `screenshot(som=true)`。 |
+| 后台 `screenshot` 提示 `WINDOW_MINIMIZED` | Treeland 对最小化窗口暂停合成帧 | 先调用 `focus_window` / `window.show()` 恢复窗口，或使用 `create_isolated_desktop` 在虚拟桌面中运行。 |
+| 找不到 Wayland socket | 客户端环境变量与当前桌面会话不一致 | 检查终端 `echo $WAYLAND_DISPLAY` 并在配置 `env` 中对齐。 |
+
+---
+
+## 演进路线图与单元测试
+
+- 演进路线图与架构对比详见：[docs/EVOLUTION_ROADMAP.md](docs/EVOLUTION_ROADMAP.md)
+- 运行单元测试：
 
 ```bash
 pytest -v
 ```
-
----
 
 ## 开源协议
 
