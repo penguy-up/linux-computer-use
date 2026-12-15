@@ -403,3 +403,23 @@ def press_key(key_combo: str, restore_focus: bool = False, socket_path: Optional
                     pass
 
     raise RuntimeError(f"Failed to press key combination: {key_combo}")
+
+
+def send_key_event(
+    key: str,
+    direction: str,
+    restore_focus: bool = False,
+    socket_path: Optional[str] = None,
+) -> bool:
+    """Send a single key-down or key-up event via the persistent Wayland virtual keyboard."""
+    if direction not in ("down", "up"):
+        raise ValueError(f"Invalid key direction: {direction!r}")
+    from ..windowing.treeland import FocusGuard
+
+    guard = FocusGuard(restore_focus, socket_path=socket_path) if socket_path else FocusGuard(restore_focus)
+    with guard:
+        norm = MODIFIERS_MAP.get(key.strip().lower(), normalize_key(key))
+        vk = get_virtual_keyboard(socket_path=socket_path) if socket_path else get_virtual_keyboard()
+        if vk.send_key_event(norm, pressed=(direction == "down")):
+            return True
+    raise RuntimeError(f"Failed to send key event: {key} ({direction})")

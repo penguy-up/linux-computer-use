@@ -239,12 +239,36 @@ deepin-computer-use --screenshot screenshot.png
 
 #### B. DeepSeek Harness (`dsh`)
 
-- **UI Setup**: Open **Connectors → Add MCP Server**, switch connection type to **Local Command (`stdio`)**, and set:
-  - **Name**: `deepin_cua`
-  - **Command**: `/path/to/linux-computer-use/scripts/run_server.sh` (or `deepin-computer-use`)
-  - **Args**: *(empty)*
-  - **Env** (optional): `WAYLAND_DISPLAY=treeland.socket`, `DISPLAY=:1`, `DCU_HITL_MODE=confirm`
-- **Config File (`cordis.patch.yml`)**:
+- **Option 1: Native Computer Use Plugin (`@penguy-up/dsh-cua-linux`, recommended)**
+
+  Plugs directly into `@deepseek-ai/dsh-cua` to enable the native CUA experience on Linux (Deepin 25 / Treeland Wayland + AT-SPI2): persistent `cua_run_code` objects, per-application authorization prompts, Wayland background window capture, AT-SPI2 Level 4 non-disruptive semantic actions, and `heldInputs` tracking with automatic release on cancellation/exit.
+
+  Add the package to your DSH profile (e.g. `~/.dsh/profiles/web/package.json`) under `dependencies` and `dsh.profile.bundles`:
+
+  ```json
+  {
+    "dependencies": {
+      "@penguy-up/dsh-cua-linux": "link:/path/to/linux-computer-use/packages/dsh-cua-linux"
+    },
+    "dsh": {
+      "profile": {
+        "bundles": [
+          "@penguy-up/dsh-cua-linux"
+        ]
+      }
+    }
+  }
+  ```
+
+  Then run `pnpm install --offline --no-frozen-lockfile` in the profile directory and restart DSH (`~/.dsh/restart.sh`). See [packages/dsh-cua-linux/README.md](packages/dsh-cua-linux/README.md) for details.
+
+- **Option 2: MCP Server (`stdio`)**
+  - **UI Setup**: Open **Connectors → Add MCP Server**, switch connection type to **Local Command (`stdio`)**, and set:
+    - **Name**: `deepin_cua`
+    - **Command**: `/path/to/linux-computer-use/scripts/run_server.sh` (or `deepin-computer-use`)
+    - **Args**: *(empty)*
+    - **Env** (optional): `WAYLAND_DISPLAY=treeland.socket`, `DISPLAY=:1`, `DCU_HITL_MODE=confirm`
+  - **Config File (`cordis.patch.yml`)**:
 
 ```yaml
 - insert:

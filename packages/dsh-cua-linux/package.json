@@ -1,0 +1,60 @@
+{
+  "name": "@penguy-up/dsh-cua-linux",
+  "description": "Linux Treeland Wayland + AT-SPI2 Computer Use provider for DeepSeek Harness",
+  "version": "0.1.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/penguy-up/linux-computer-use.git",
+    "directory": "packages/dsh-cua-linux"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "compatibility": {
+      "dshReleases": {
+        "0.3.0-rc.2+": "compatible"
+      }
+    }
+  },
+  "license": "Apache-2.0",
+  "os": [
+    "linux"
+  ],
+  "files": [
+    "lib/index.js",
+    "lib/native-runtime.js",
+    "lib/guidance.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "cordis.patch.yml",
+    "src"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/cordis": ">=4.2.0 <5.0.0",
+    "@deepseek-ai/schemastery": ">=3.20.0 <4.0.0",
+    "@deepseek-ai/dsh-agent": ">=0.3.0-alpha.1 <0.4.0-0",
+    "@deepseek-ai/dsh-computer-use": ">=0.3.0-alpha.1 <0.4.0-0",
+    "@deepseek-ai/dsh-cua": ">=0.3.0-alpha.1 <0.4.0-0",
+    "@deepseek-ai/dsh-subprocess": ">=0.3.0-alpha.1 <0.4.0-0",
+    "@deepseek-ai/dsh-system-prompt": ">=0.3.0-alpha.1 <0.4.0-0",
+    "@deepseek-ai/dsh-tools": ">=0.3.0-alpha.1 <0.4.0-0",
+    "@deepseek-ai/dsh-user-questions": ">=0.3.0-alpha.1 <0.4.0-0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  }
+}

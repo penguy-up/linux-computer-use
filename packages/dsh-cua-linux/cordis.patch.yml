@@ -1,0 +1,12 @@
+# Enable DeepSeek Harness Computer Use on Linux (Deepin 25 / Treeland Wayland)
+- id: ui-cua
+  disabled: false
+  config:
+    enabled: true
+- insert:
+    - id: cua-linux
+      name: '@penguy-up/dsh-cua-linux'
+      inject: [cuaEnabled]
+      config:
+        agentPreset: ptc
+        offerSkill: true

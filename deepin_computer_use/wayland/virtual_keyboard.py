@@ -269,6 +269,7 @@ class WaylandVirtualKeyboard:
         self._conn: Optional[WaylandConnection] = None
         self._vk_id: Optional[int] = None
         self._ts_base = time.monotonic()
+        self._depressed_mods: int = 0
 
     def _ts_ms(self) -> int:
         return int((time.monotonic() - self._ts_base) * 1000) & 0xFFFFFFFF
@@ -317,6 +318,7 @@ class WaylandVirtualKeyboard:
             self._conn.close()
         self._conn = None
         self._vk_id = None
+        self._depressed_mods = 0
 
     def press_key_combo(self, modifiers: List[str], key: str) -> bool:
         """Send a key combination over the persistent Wayland virtual keyboard."""
@@ -379,6 +381,59 @@ class WaylandVirtualKeyboard:
                         time.sleep(delay_ms / 1000.0)
                 if cur_shift:
                     self._conn.send_msg(self._vk_id, 2, struct.pack("<IIII", 0, 0, 0, 0))
+                self._conn.roundtrip()
+                return True
+            except Exception:
+                self._reset()
+                return False
+
+    def send_key_event(self, key: str, pressed: bool) -> bool:
+        """Send an individual key-down or key-up event over the persistent Wayland virtual keyboard."""
+        mod_aliases = {
+            "ctrl": "ctrl",
+            "control": "ctrl",
+            "shift": "shift",
+            "alt": "alt",
+            "option": "alt",
+            "logo": "logo",
+            "super": "logo",
+            "meta": "logo",
+            "win": "logo",
+            "cmd": "logo",
+            "command": "logo",
+        }
+        low = key.strip().lower()
+        mod_name = mod_aliases.get(low)
+        state = 1 if pressed else 0
+
+        with self._lock:
+            try:
+                self._ensure_connected()
+                assert self._conn is not None and self._vk_id is not None
+                ts = self._ts_ms()
+                if mod_name is not None:
+                    bit = MODIFIER_BITS[mod_name]
+                    if pressed:
+                        self._depressed_mods |= bit
+                    else:
+                        self._depressed_mods &= ~bit
+                    code, _ = _EVDEV_SPECIAL_KEYS[mod_name]
+                    self._conn.send_msg(self._vk_id, 1, struct.pack("<III", ts, code, state))
+                    self._conn.send_msg(self._vk_id, 2, struct.pack("<IIII", self._depressed_mods, 0, 0, 0))
+                    self._conn.roundtrip()
+                    return True
+
+                resolved = resolve_key_to_evdev(key)
+                if resolved is None:
+                    return False
+                code, needs_shift = resolved
+                if needs_shift:
+                    shift_bit = MODIFIER_BITS["shift"]
+                    eff_mods = (self._depressed_mods | shift_bit) if pressed else self._depressed_mods
+                    self._conn.send_msg(self._vk_id, 2, struct.pack("<IIII", eff_mods, 0, 0, 0))
+                self._conn.send_msg(self._vk_id, 1, struct.pack("<III", ts, code, state))
+                if needs_shift and not pressed:
+                    self._conn.send_msg(self._vk_id, 2, struct.pack("<IIII", self._depressed_mods, 0, 0, 0))
                 self._conn.roundtrip()
                 return True
             except Exception:

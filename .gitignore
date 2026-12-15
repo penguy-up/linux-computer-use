@@ -39,3 +39,6 @@ htmlcov/
 .idea/
 *.swp
 *~
+packages/dsh-cua-linux/node_modules
+!packages/dsh-cua-linux/lib/
+!packages/dsh-cua-linux/lib/**

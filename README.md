@@ -213,12 +213,36 @@ deepin-computer-use --screenshot test.png
 
 #### B. DeepSeek Harness (`dsh`)
 
-- **图形界面配置**：进入 **连接器 → 添加 MCP 服务器**，将连接方式切换为 **「本地命令」**，填写：
-  - **名称**：`deepin_cua`
-  - **命令**：`/path/to/linux-computer-use/scripts/run_server.sh`（或 `deepin-computer-use`）
-  - **参数**：留空
-  - **环境变量**（可选）：`WAYLAND_DISPLAY=treeland.socket`、`DISPLAY=:1`、`DCU_HITL_MODE=confirm`
-- **配置文件（`cordis.patch.yml`）**：
+- **方式一：原生 Computer Use 插件（`@penguy-up/dsh-cua-linux`，推荐）**
+
+  直接对接 `@deepseek-ai/dsh-cua` 原生管道，在 Linux（Deepin 25 / Treeland Wayland + AT-SPI2）上启用与 macOS/Windows 一致的原生 CUA 体验（`cua_run_code` 持久化对象、按应用授权弹窗、Wayland 后台单窗口抓帧、AT-SPI2 Level 4 零打扰语义操作、`heldInputs` 跨回合按键追踪与异常自动释放）。
+
+  在目标 DSH Profile（如 `~/.dsh/profiles/web/package.json`）中添加依赖并加入 `dsh.profile.bundles`：
+
+  ```json
+  {
+    "dependencies": {
+      "@penguy-up/dsh-cua-linux": "link:/path/to/linux-computer-use/packages/dsh-cua-linux"
+    },
+    "dsh": {
+      "profile": {
+        "bundles": [
+          "@penguy-up/dsh-cua-linux"
+        ]
+      }
+    }
+  }
+  ```
+
+  执行 `pnpm install --offline --no-frozen-lockfile` 并运行 `~/.dsh/restart.sh` 重启即可生效。详见 [packages/dsh-cua-linux/README.md](packages/dsh-cua-linux/README.md)。
+
+- **方式二：MCP 服务接入**
+  - **图形界面配置**：进入 **连接器 → 添加 MCP 服务器**，将连接方式切换为 **「本地命令」**，填写：
+    - **名称**：`deepin_cua`
+    - **命令**：`/path/to/linux-computer-use/scripts/run_server.sh`（或 `deepin-computer-use`）
+    - **参数**：留空
+    - **环境变量**（可选）：`WAYLAND_DISPLAY=treeland.socket`、`DISPLAY=:1`、`DCU_HITL_MODE=confirm`
+  - **配置文件（`cordis.patch.yml`）**：
 
 ```yaml
 - insert:
