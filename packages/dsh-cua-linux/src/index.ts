@@ -55,6 +55,10 @@ export interface Config extends CuaConfig {
   display?: string
   restoreCursor: boolean
   restoreFocus: boolean
+  inputGapMs: number
+  userActivePolicy: 'wait' | 'reject'
+  inputGapWaitTimeoutMs: number
+  ocrFallback: boolean
 }
 
 /** Validate Linux provider configuration. */
@@ -74,6 +78,10 @@ export const Config = Schema.object({
   display: Schema.string().description('Override DISPLAY for XWayland fallback'),
   restoreCursor: Schema.boolean().default(false).description('Enable Cursor Guard restoration after clicks'),
   restoreFocus: Schema.boolean().default(false).description('Enable Focus Guard restoration after keyboard actions'),
+  inputGapMs: Schema.number().step(1).min(0).max(30_000).default(0).description('Minimum user-activity idle gap (ms) before injecting input'),
+  userActivePolicy: Schema.union(['wait', 'reject']).default('wait').description('Action when user is active within inputGapMs'),
+  inputGapWaitTimeoutMs: Schema.number().step(1).min(100).max(30_000).default(3_000).description('Max wait time (ms) for user idle gap when policy is wait'),
+  ocrFallback: Schema.boolean().default(true).description('Synthesize virtual OCR accessibility elements when AT-SPI tree is sparse'),
 }) as Schema<Record<string, unknown>, Config>
 
 /**
@@ -93,6 +101,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         display: config.display,
         restoreCursor: config.restoreCursor,
         restoreFocus: config.restoreFocus,
+        inputGapMs: config.inputGapMs,
+        userActivePolicy: config.userActivePolicy,
+        inputGapWaitTimeoutMs: config.inputGapWaitTimeoutMs,
+        ocrFallback: config.ocrFallback,
       }),
     getGuidance: (_kind, systemInput) => linuxGuidance(systemInput),
     capabilities: CAPABILITIES,

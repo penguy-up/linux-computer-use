@@ -212,3 +212,262 @@ class TestServerProtocol:
             ), pytest.raises(HelperError) as exc_min:
                 srv._handle_request("s2", "screenshot", {"appHandle": app_handle, "windowId": wid}, False)
             assert exc_min.value.code == "WINDOW_MINIMIZED"
+
+    def test_stable_window_id_when_first_window_closes(self, tmp_path):
+        exe = tmp_path / "multi-app"
+        exe.write_text("#!/bin/sh\necho hi\n")
+        exe.chmod(0o755)
+        win1 = {"id": 1, "handle_id": 10, "identifier": 501, "pid": 4321, "app_id": "multi-app", "title": "Win 1", "states": []}
+        win2 = {"id": 2, "handle_id": 11, "identifier": 502, "pid": 4321, "app_id": "multi-app", "title": "Win 2", "states": []}
+
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        with patch("deepin_computer_use.dsh_helper.apps._build_desktop_catalog", return_value=[]), patch(
+            "deepin_computer_use.dsh_helper.apps._running_apps", return_value=[]
+        ), patch("deepin_computer_use.dsh_helper.server.resolve_window_bounds", return_value={"x": 0.0, "y": 0.0, "width": 300.0, "height": 200.0}):
+            app_handle = srv._handle_request("a1", "getApp", {"selector": str(exe)}, False)["appHandle"]
+            with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[win1, win2]):
+                w_before = srv._handle_request("w1", "listWindows", {"appHandle": app_handle}, False)
+                assert [w["windowId"] for w in w_before] == ["win-1", "win-2"]
+            with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[win2]):
+                w_after = srv._handle_request("w2", "listWindows", {"appHandle": app_handle}, False)
+                assert [w["windowId"] for w in w_after] == ["win-2"]
+
+    def test_window_changed_on_resize_and_prepare_local_pointer(self, tmp_path):
+        exe = tmp_path / "calc-app"
+        exe.write_text("#!/bin/sh\necho hi\n")
+        exe.chmod(0o755)
+        fake_win = {"id": 1, "handle_id": 20, "identifier": 777, "pid": 4321, "app_id": "calc-app", "title": "Calc", "states": []}
+        bounds = {"x": 100.0, "y": 50.0, "width": 400.0, "height": 300.0}
+        fake_img = Image.new("RGBA", (400, 300), (10, 20, 30, 255))
+
+        stdout = io.StringIO()
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=stdout, enable_monitor=False)
+        with patch("deepin_computer_use.dsh_helper.apps._build_desktop_catalog", return_value=[]), patch(
+            "deepin_computer_use.dsh_helper.apps._running_apps", return_value=[]
+        ), patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[fake_win]), patch(
+            "deepin_computer_use.dsh_helper.server.resolve_window_bounds", side_effect=lambda *a, **k: dict(bounds)
+        ), patch("deepin_computer_use.dsh_helper.server.capture_window_image", return_value=(fake_img, {})):
+            app_handle = srv._handle_request("a1", "getApp", {"selector": str(exe)}, False)["appHandle"]
+            wid = srv._handle_request("w1", "listWindows", {"appHandle": app_handle}, False)[0]["windowId"]
+            srv._handle_request("s1", "screenshot", {"appHandle": app_handle, "windowId": wid}, False)
+
+            # Translation only (moved window) does NOT trigger WINDOW_CHANGED and maps new global coords
+            bounds["x"] = 200.0
+            bounds["y"] = 80.0
+            with patch("deepin_computer_use.dsh_helper.server.do_click", return_value={"dispatched": True}) as mock_click:
+                srv._handle_request("c1", "click", {"appHandle": app_handle, "windowId": wid, "x": 10, "y": 20}, False)
+                mock_click.assert_called_once()
+                assert mock_click.call_args.args[:2] == (210, 100)
+
+            # Resize triggers WINDOW_CHANGED
+            bounds["width"] = 500.0
+            with pytest.raises(HelperError) as exc_resize:
+                srv._handle_request("c2", "click", {"appHandle": app_handle, "windowId": wid, "x": 10, "y": 20}, False)
+            assert exc_resize.value.code == "WINDOW_CHANGED"
+
+            # elementId click emits local pointer coordinates in prepare frame
+            srv._dispatch_event.set()
+            with patch.object(srv._snapshots, "get_element_center", return_value=(250.0, 130.0)), patch(
+                "deepin_computer_use.dsh_helper.server.do_click", return_value={"dispatched": True}
+            ), patch.object(srv._dispatch_event, "clear"):
+                srv._dispatch_event.set()
+                srv._handle_request(
+                    "c3",
+                    "click",
+                    {"appHandle": app_handle, "windowId": wid, "snapshotId": "snap-1", "elementId": "e1"},
+                    True,
+                )
+            frames = [json.loads(l) for l in stdout.getvalue().splitlines() if l.strip()]
+            prep_frames = [f for f in frames if f.get("type") == "prepare"]
+            assert len(prep_frames) == 1
+            assert prep_frames[0]["pointer"]["x"] == 50.0
+            assert prep_frames[0]["pointer"]["y"] == 50.0
+
+    def test_window_changed_during_prepare_wait(self, tmp_path):
+        exe = tmp_path / "wait-app"
+        exe.write_text("#!/bin/sh\necho hi\n")
+        exe.chmod(0o755)
+        fake_win = {"id": 1, "handle_id": 30, "identifier": 888, "pid": 4321, "app_id": "wait-app", "title": "Wait", "states": []}
+        bounds = {"x": 10.0, "y": 20.0, "width": 400.0, "height": 300.0}
+
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        with patch("deepin_computer_use.dsh_helper.apps._build_desktop_catalog", return_value=[]), patch(
+            "deepin_computer_use.dsh_helper.apps._running_apps", return_value=[]
+        ), patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[fake_win]), patch(
+            "deepin_computer_use.dsh_helper.server.resolve_window_bounds", side_effect=lambda *a, **k: dict(bounds)
+        ):
+            app_handle = srv._handle_request("a1", "getApp", {"selector": str(exe)}, False)["appHandle"]
+            wid = srv._handle_request("w1", "listWindows", {"appHandle": app_handle}, False)[0]["windowId"]
+
+            def _move_window(*_args, **_kwargs):
+                bounds["x"] = 99.0
+
+            with patch.object(srv, "_wait_for_prepare_dispatch", side_effect=_move_window), pytest.raises(
+                HelperError
+            ) as exc_moved:
+                srv._handle_request("c1", "click", {"appHandle": app_handle, "windowId": wid, "x": 10, "y": 20}, True)
+            assert exc_moved.value.code == "WINDOW_CHANGED"
+
+
+class TestInputGapAndOcrFallback:
+    def _setup_app_and_window(self, tmp_path, srv, exe_name="gap-app"):
+        exe = tmp_path / exe_name
+        exe.write_text("#!/bin/sh\necho hi\n")
+        exe.chmod(0o755)
+        fake_win = {"id": 1, "handle_id": 40, "identifier": 901, "pid": 4321, "app_id": exe_name, "title": "Gap", "states": ["activated"]}
+        with patch("deepin_computer_use.dsh_helper.apps._build_desktop_catalog", return_value=[]), patch(
+            "deepin_computer_use.dsh_helper.apps._running_apps", return_value=[]
+        ):
+            app_handle = srv._handle_request("a1", "getApp", {"selector": str(exe)}, False)["appHandle"]
+        return app_handle, fake_win
+
+    def test_input_gap_reject_wait_timeout_and_cancel(self, tmp_path):
+        mon = MagicMock()
+        mon.is_connected = True
+        mon.has_active_notify = True
+
+        # 1. reject policy
+        mon.get_activity_state.return_value = {"supported": True, "active": True, "dragging": False, "idle_ms": 0.0, "source": "mouse"}
+        srv_rej = CuaHelperServer(
+            stdin=io.StringIO(),
+            stdout=io.StringIO(),
+            session_monitor=mon,
+            enable_monitor=False,
+            input_gap_ms=500,
+            user_active_policy="reject",
+        )
+        app_handle, fake_win = self._setup_app_and_window(tmp_path, srv_rej, "rej-app")
+        mon.list_windows.return_value = [fake_win]
+        with patch("deepin_computer_use.dsh_helper.server.resolve_window_bounds", return_value={"x": 0.0, "y": 0.0, "width": 400.0, "height": 300.0}):
+            wid = srv_rej._handle_request("w1", "listWindows", {"appHandle": app_handle}, False)[0]["windowId"]
+            with pytest.raises(HelperError) as exc_act:
+                srv_rej._handle_request("c1", "click", {"appHandle": app_handle, "windowId": wid, "x": 10, "y": 10}, False)
+            assert exc_act.value.code == "USER_ACTIVE"
+
+        # 2. wait policy -> transitions from active to idle, then succeeds and marks agent input
+        states = iter([
+            {"supported": True, "active": True, "dragging": False, "idle_ms": 0.0, "source": "mouse"},
+            {"supported": True, "active": False, "dragging": False, "idle_ms": 600.0, "source": "mouse"},
+        ])
+        mon.get_activity_state.side_effect = lambda: next(states)
+        srv_wait = CuaHelperServer(
+            stdin=io.StringIO(),
+            stdout=io.StringIO(),
+            session_monitor=mon,
+            enable_monitor=False,
+            input_gap_ms=500,
+            user_active_policy="wait",
+            input_gap_wait_timeout_ms=1000,
+        )
+        app_h2, fake_win2 = self._setup_app_and_window(tmp_path, srv_wait, "wait-gap-app")
+        mon.list_windows.return_value = [fake_win2]
+        with patch("deepin_computer_use.dsh_helper.server.resolve_window_bounds", return_value={"x": 0.0, "y": 0.0, "width": 400.0, "height": 300.0}), patch(
+            "deepin_computer_use.dsh_helper.server.do_click", return_value={"dispatched": True}
+        ):
+            wid2 = srv_wait._handle_request("w2", "listWindows", {"appHandle": app_h2}, False)[0]["windowId"]
+            res = srv_wait._handle_request("c2", "click", {"appHandle": app_h2, "windowId": wid2, "x": 10, "y": 10}, False)
+            assert res == {"dispatched": True}
+            assert mon.mark_agent_input.call_count >= 2
+
+        # 3. wait timeout -> USER_ACTIVE
+        mon.get_activity_state.side_effect = None
+        mon.get_activity_state.return_value = {"supported": True, "active": True, "dragging": False, "idle_ms": 0.0, "source": "mouse"}
+        srv_to = CuaHelperServer(
+            stdin=io.StringIO(),
+            stdout=io.StringIO(),
+            session_monitor=mon,
+            enable_monitor=False,
+            input_gap_ms=500,
+            user_active_policy="wait",
+            input_gap_wait_timeout_ms=120,
+        )
+        app_h3, fake_win3 = self._setup_app_and_window(tmp_path, srv_to, "to-app")
+        mon.list_windows.return_value = [fake_win3]
+        with patch("deepin_computer_use.dsh_helper.server.resolve_window_bounds", return_value={"x": 0.0, "y": 0.0, "width": 400.0, "height": 300.0}):
+            wid3 = srv_to._handle_request("w3", "listWindows", {"appHandle": app_h3}, False)[0]["windowId"]
+            with pytest.raises(HelperError) as exc_to:
+                srv_to._handle_request("c3", "click", {"appHandle": app_h3, "windowId": wid3, "x": 10, "y": 10}, False)
+            assert exc_to.value.code == "USER_ACTIVE"
+
+        # 4. cancel during wait -> NATIVE_CANCELLED
+        srv_to._cancel_event.set()
+        with pytest.raises(HelperError) as exc_can:
+            srv_to._wait_for_input_gap()
+        assert exc_can.value.code == "NATIVE_CANCELLED"
+
+    def test_ocr_virtual_tree_hidpi_and_actions(self, tmp_path):
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        app_handle, fake_win = self._setup_app_and_window(tmp_path, srv, "electron-app")
+        # 2x HiDPI: logical 400x300 at (100, 50), screenshot 800x600
+        bounds = {"x": 100.0, "y": 50.0, "width": 400.0, "height": 300.0}
+        hidpi_img = Image.new("RGBA", (800, 600), (255, 255, 255, 255))
+        ocr_boxes = [
+            {"text": "Sign In", "confidence": 0.96, "x": 200, "y": 100, "width": 120, "height": 40},
+        ]
+
+        with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[fake_win]), patch(
+            "deepin_computer_use.dsh_helper.server.resolve_window_bounds", return_value=bounds
+        ), patch("deepin_computer_use.dsh_helper.accessibility._find_atspi_app", return_value=None), patch(
+            "deepin_computer_use.dsh_helper.server.capture_window_image", return_value=(hidpi_img, {})
+        ), patch("deepin_computer_use.vision.ocr.is_ocr_available", return_value=(True, "ok")), patch(
+            "deepin_computer_use.vision.ocr.extract_text_boxes", return_value=ocr_boxes
+        ):
+            wid = srv._handle_request("w1", "listWindows", {"appHandle": app_handle}, False)[0]["windowId"]
+            st = srv._handle_request("g1", "getState", {"appHandle": app_handle, "windowId": wid, "details": True}, False)
+            assert 'ocr text "Sign In"' in st["tree"]
+            assert st.get("hasUnreadableElements") is None
+
+            # Logical x = 100 + (200 + 60) * 0.5 = 230, y = 50 + (100 + 20) * 0.5 = 110
+            with patch("deepin_computer_use.dsh_helper.server.do_click", return_value={"dispatched": True}) as mock_click:
+                srv._handle_request(
+                    "c1",
+                    "click",
+                    {"appHandle": app_handle, "windowId": wid, "snapshotId": st["snapshotId"], "elementId": "e1"},
+                    False,
+                )
+                assert mock_click.call_args.args[:2] == (230, 110)
+
+            assert srv._handle_request("la1", "listActions", {"appHandle": app_handle, "snapshotId": st["snapshotId"], "elementId": "e1"}, False) == []
+            assert srv._handle_request("inv1", "invoke", {"appHandle": app_handle, "snapshotId": st["snapshotId"], "elementId": "e1"}, False) == {"dispatched": False}
+            assert srv._handle_request("sv1", "setValue", {"appHandle": app_handle, "snapshotId": st["snapshotId"], "elementId": "e1", "value": "x"}, False) == {"dispatched": False}
+            with pytest.raises(HelperError) as exc_sel:
+                srv._handle_request("sel1", "selectText", {"appHandle": app_handle, "snapshotId": st["snapshotId"], "elementId": "e1", "text": "Sign"}, False)
+            assert exc_sel.value.code == "UNSUPPORTED_ACTION"
+
+            # Second read with showDiff=True works cleanly
+            st2 = srv._handle_request("g2", "getState", {"appHandle": app_handle, "windowId": wid, "showDiff": True, "details": True}, False)
+            assert "No accessibility tree changes" in st2["tree"]
+
+            # Minimized window skips OCR
+            fake_win["minimized"] = True
+            fake_win["states"] = ["minimized"]
+            with patch("deepin_computer_use.dsh_helper.server.capture_window_image") as mock_cap:
+                st_min = srv._handle_request("g3", "getState", {"appHandle": app_handle, "windowId": wid}, False)
+                mock_cap.assert_not_called()
+                assert "ocr text" not in st_min["tree"]
+
+        # Missing RapidOCR degrades silently
+        fake_win["minimized"] = False
+        fake_win["states"] = ["activated"]
+        with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[fake_win]), patch(
+            "deepin_computer_use.dsh_helper.server.resolve_window_bounds", return_value=bounds
+        ), patch("deepin_computer_use.dsh_helper.accessibility._find_atspi_app", return_value=None), patch(
+            "deepin_computer_use.vision.ocr.is_ocr_available", return_value=(False, "missing")
+        ):
+            st_no_ocr = srv._handle_request("g4", "getState", {"appHandle": app_handle, "windowId": wid}, False)
+            assert st_no_ocr.get("hasUnreadableElements") is True
+
+        # OCR elements exceeding maxElements sets truncated=True
+        many_boxes = [
+            {"text": f"Btn{i}", "confidence": 0.95, "x": 10 * i, "y": 10, "width": 20, "height": 10}
+            for i in range(4)
+        ]
+        with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[fake_win]), patch(
+            "deepin_computer_use.dsh_helper.server.resolve_window_bounds", return_value=bounds
+        ), patch("deepin_computer_use.dsh_helper.accessibility._find_atspi_app", return_value=None), patch(
+            "deepin_computer_use.dsh_helper.server.capture_window_image", return_value=(hidpi_img, {})
+        ), patch("deepin_computer_use.vision.ocr.is_ocr_available", return_value=(True, "ok")), patch(
+            "deepin_computer_use.vision.ocr.extract_text_boxes", return_value=many_boxes
+        ):
+            st_trunc = srv._handle_request("g5", "getState", {"appHandle": app_handle, "windowId": wid, "maxElements": 2}, False)
+            assert st_trunc["truncated"] is True

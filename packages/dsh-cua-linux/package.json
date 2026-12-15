@@ -1,7 +1,7 @@
 {
   "name": "@penguy-up/dsh-cua-linux",
   "description": "Linux Treeland Wayland + AT-SPI2 Computer Use provider for DeepSeek Harness",
-  "version": "0.1.0",
+  "version": "1.7.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/penguy-up/linux-computer-use.git",

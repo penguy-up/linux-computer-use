@@ -19,6 +19,7 @@ from ..input.pointer import mouse_down, mouse_up
 from ..screenshot import capture_screenshot_raw
 from ..wayland.capture import capture_output_image, capture_window_image, is_window_copy_capture_safe
 from ..wayland.outputs import get_displays
+from ..wayland.session_monitor import WaylandSessionMonitor
 from ..wayland.toplevels import list_toplevels
 from ..windowing.treeland import focus_window, get_active_window, list_windows
 from .accessibility import HAVE_ATSPI, SnapshotStore, resolve_window_bounds
@@ -76,7 +77,17 @@ _ALL_METHODS = [
 class CuaHelperServer:
     """Thread-safe NDJSON stdio server for dsh-cua-linux."""
 
-    def __init__(self, stdin: Any = None, stdout: Any = None) -> None:
+    def __init__(
+        self,
+        stdin: Any = None,
+        stdout: Any = None,
+        session_monitor: Optional[WaylandSessionMonitor] = None,
+        enable_monitor: bool = True,
+        input_gap_ms: Optional[int] = None,
+        user_active_policy: Optional[str] = None,
+        input_gap_wait_timeout_ms: Optional[int] = None,
+        ocr_fallback: Optional[bool] = None,
+    ) -> None:
         self._stdin = stdin or sys.stdin
         self._stdout = stdout or sys.stdout
         self._write_lock = threading.Lock()
@@ -85,8 +96,33 @@ class CuaHelperServer:
         self._held = HeldInputTracker()
         self._window_pixel_sizes: Dict[str, Tuple[int, int]] = {}
         self._last_screenshot_bounds: Dict[str, Dict[str, float]] = {}
-        self._stable_window_ids: Dict[Tuple[Optional[int], str, int], str] = {}
+        self._stable_window_ids: Dict[Tuple[Any, ...], str] = {}
         self._window_seq: int = 0
+        self._monitor: Optional[WaylandSessionMonitor] = session_monitor
+        self._enable_monitor = enable_monitor
+        self._owns_monitor = False
+
+        if input_gap_ms is None:
+            try:
+                input_gap_ms = max(0, int(os.environ.get("DCU_INPUT_GAP_MS", "0")))
+            except ValueError:
+                input_gap_ms = 0
+        self._input_gap_ms = max(0, int(input_gap_ms))
+
+        raw_policy = (user_active_policy or os.environ.get("DCU_USER_ACTIVE_POLICY", "wait")).strip().lower()
+        self._user_active_policy = raw_policy if raw_policy in ("wait", "reject") else "wait"
+
+        if input_gap_wait_timeout_ms is None:
+            try:
+                input_gap_wait_timeout_ms = max(100, int(os.environ.get("DCU_INPUT_GAP_WAIT_TIMEOUT_MS", "3000")))
+            except ValueError:
+                input_gap_wait_timeout_ms = 3000
+        self._input_gap_wait_timeout_ms = max(100, int(input_gap_wait_timeout_ms))
+
+        if ocr_fallback is None:
+            ocr_env = os.environ.get("DCU_OCR_FALLBACK", "1").strip().lower()
+            ocr_fallback = ocr_env not in ("0", "false", "no", "off")
+        self._ocr_fallback = bool(ocr_fallback)
 
         self._req_queue: "queue.Queue[Optional[Dict[str, Any]]]" = queue.Queue()
         self._state_lock = threading.Lock()
@@ -144,8 +180,52 @@ class CuaHelperServer:
             raise HelperError("APP_NOT_FOUND", f"Unknown appHandle '{app_handle}'; call getApp first")
         return rec
 
+    def _mark_agent_input(self, duration_s: float = 0.25) -> None:
+        if self._monitor is not None:
+            self._monitor.mark_agent_input(duration_s)
+
+    def _wait_for_input_gap(self) -> None:
+        if self._input_gap_ms <= 0:
+            return
+        if self._monitor is None or not self._monitor.is_connected or not self._monitor.has_active_notify:
+            return
+        deadline = time.monotonic() + (self._input_gap_wait_timeout_ms / 1000.0)
+        while True:
+            if self._cancel_event.is_set():
+                raise HelperError("NATIVE_CANCELLED", "Operation cancelled while waiting for user input gap")
+            st = self._monitor.get_activity_state()
+            idle_ms = st.get("idle_ms")
+            if not st.get("active") and not st.get("dragging") and (idle_ms is None or idle_ms >= self._input_gap_ms):
+                return
+            if self._user_active_policy == "reject":
+                raise HelperError(
+                    "USER_ACTIVE",
+                    f"User is actively using {st.get('source') or 'input'}; yielding to human user",
+                )
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                raise HelperError(
+                    "USER_ACTIVE",
+                    f"Timed out waiting {self._input_gap_wait_timeout_ms}ms for user input gap",
+                )
+            self._cancel_event.wait(timeout=min(0.05, rem))
+
+    def _list_all_windows(self) -> List[Dict[str, Any]]:
+        if self._monitor is not None and self._monitor.is_connected:
+            wins = self._monitor.list_windows()
+            if wins is not None:
+                return wins
+        return list_windows()
+
+    def _get_active_window_pair(self) -> Tuple[Optional[str], Optional[str]]:
+        if self._monitor is not None and self._monitor.is_connected:
+            active = self._monitor.get_active_window()
+            if active is not None:
+                return active
+        return get_active_window()
+
     def _match_app_windows(self, rec: AppRecord) -> List[Dict[str, Any]]:
-        all_wins = list_windows()
+        all_wins = self._list_all_windows()
         matched: List[Dict[str, Any]] = []
         targets = {x.lower() for x in (rec.app_id, rec.desktop_id, rec.bundle_id, rec.name) if x}
         for w in all_wins:
@@ -168,12 +248,19 @@ class CuaHelperServer:
         seen_counts: Dict[Tuple[Optional[int], str], int] = {}
         assigned: List[Tuple[str, Dict[str, Any]]] = []
         for w in raw_windows:
-            pid = w.get("pid") if isinstance(w.get("pid"), int) else None
-            aid = str(w.get("app_id") or w.get("process_name") or "")
-            base_key = (pid, aid)
-            occ = seen_counts.get(base_key, 0)
-            seen_counts[base_key] = occ + 1
-            full_key = (pid, aid, occ)
+            ident = w.get("identifier")
+            hid = w.get("handle_id")
+            if isinstance(ident, int) and not isinstance(ident, bool):
+                full_key: Tuple[Any, ...] = ("ident", ident)
+            elif isinstance(hid, int) and not isinstance(hid, bool):
+                full_key = ("handle", hid)
+            else:
+                pid = w.get("pid") if isinstance(w.get("pid"), int) else None
+                aid = str(w.get("app_id") or w.get("process_name") or "")
+                base_key = (pid, aid)
+                occ = seen_counts.get(base_key, 0)
+                seen_counts[base_key] = occ + 1
+                full_key = ("occ", pid, aid, occ)
             wid = self._stable_window_ids.get(full_key)
             if wid is None:
                 self._window_seq += 1
@@ -203,6 +290,60 @@ class CuaHelperServer:
                 }
             )
         return out
+
+    @staticmethod
+    def _bounds_size_changed(a: Dict[str, float], b: Dict[str, float], tol: float = 1.0) -> bool:
+        return abs(a["width"] - b["width"]) > tol or abs(a["height"] - b["height"]) > tol
+
+    @staticmethod
+    def _bounds_pos_changed(a: Dict[str, float], b: Dict[str, float], tol: float = 1.0) -> bool:
+        return abs(a["x"] - b["x"]) > tol or abs(a["y"] - b["y"]) > tol
+
+    def _check_screenshot_bounds(self, wid: str, cur_bounds: Dict[str, float]) -> None:
+        shot_bounds = self._last_screenshot_bounds.get(wid)
+        if shot_bounds is not None and self._bounds_size_changed(shot_bounds, cur_bounds):
+            self._last_screenshot_bounds.pop(wid, None)
+            raise HelperError(
+                "WINDOW_CHANGED",
+                f"Window '{wid}' resized since last screenshot; take a new screenshot",
+            )
+
+    def _verify_window_for_pointer(
+        self,
+        rec: AppRecord,
+        wid: str,
+        expected_bounds: Dict[str, float],
+        check_pos: bool = False,
+    ) -> Tuple[Dict[str, Any], Dict[str, float]]:
+        try:
+            raw_win, cur_bounds = self._resolve_window(rec, wid)
+        except HelperError as exc:
+            if exc.code == "WINDOW_NOT_FOUND":
+                self._last_screenshot_bounds.pop(wid, None)
+                raise HelperError("WINDOW_CHANGED", f"Window '{wid}' was closed or is no longer available") from exc
+            raise
+        if self._bounds_size_changed(expected_bounds, cur_bounds) or (
+            check_pos and self._bounds_pos_changed(expected_bounds, cur_bounds)
+        ):
+            self._last_screenshot_bounds.pop(wid, None)
+            raise HelperError(
+                "WINDOW_CHANGED",
+                f"Window '{wid}' moved or resized; observe fresh state or take a new screenshot",
+            )
+        return raw_win, cur_bounds
+
+    def _local_pointer_for_window(
+        self,
+        bounds: Dict[str, float],
+        gx: float,
+        gy: float,
+        gesture: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        lx = gx - bounds["x"]
+        ly = gy - bounds["y"]
+        if 0.0 <= lx <= bounds["width"] and 0.0 <= ly <= bounds["height"]:
+            return {"x": round(lx, 2), "y": round(ly, 2), "gesture": gesture}
+        return None
 
     def _resolve_window(self, rec: AppRecord, window_id: str) -> Tuple[Dict[str, Any], Dict[str, float]]:
         raw_wins = self._match_app_windows(rec)
@@ -299,6 +440,7 @@ class CuaHelperServer:
 
         if method == "activate":
             rec = self._get_app_record(str(params["appHandle"]))
+            self._wait_for_input_gap()
             raw_wins = self._match_app_windows(rec)
             if not raw_wins:
                 return {"dispatched": False, "foregroundChanged": False}
@@ -314,6 +456,7 @@ class CuaHelperServer:
 
         if method == "show":
             rec = self._get_app_record(str(params["appHandle"]))
+            self._wait_for_input_gap()
             raw_wins = self._match_app_windows(rec)
             if not raw_wins:
                 return {"dispatched": False, "windowId": None, "foregroundChanged": False}
@@ -325,9 +468,9 @@ class CuaHelperServer:
                     if cand_wid == req_wid:
                         wid, target = cand_wid, w
                         break
-            before_app, before_title = get_active_window()
+            before_app, before_title = self._get_active_window_pair()
             ok = focus_window(str(target.get("identifier") or target.get("app_id") or rec.name))
-            after_app, after_title = get_active_window()
+            after_app, after_title = get_active_window() if ok else (before_app, before_title)
             fg_changed = (before_app, before_title) != (after_app, after_title)
             return {
                 "dispatched": bool(ok),
@@ -355,6 +498,32 @@ class CuaHelperServer:
                     target_title = str(w.get("title") or "")
             if req_wid and not any(w["windowId"] == req_wid for w in win_results):
                 raise HelperError("WINDOW_NOT_FOUND", f"Window '{req_wid}' not found for '{rec.name}'")
+
+            target_raw_win: Optional[Dict[str, Any]] = None
+            target_win_res: Optional[Dict[str, Any]] = None
+            lookup_wid = req_wid or focused_wid or (win_results[0]["windowId"] if win_results else None)
+            if lookup_wid:
+                for wid, w in assigned:
+                    if wid == lookup_wid:
+                        target_raw_win = w
+                        break
+                for wr in win_results:
+                    if wr["windowId"] == lookup_wid:
+                        target_win_res = wr
+                        break
+
+            def _capture_for_ocr() -> Any:
+                if target_raw_win is None:
+                    return None
+                t_name = str(target_raw_win.get("title") or target_raw_win.get("app_id") or "")
+                if not t_name:
+                    return None
+                try:
+                    img, _meta = capture_window_image(t_name, include_cursor=False)
+                    return img
+                except Exception:
+                    return None
+
             return self._snapshots.read_state(
                 app_handle=rec.app_handle,
                 pid=rec.pid,
@@ -369,6 +538,10 @@ class CuaHelperServer:
                 show_diff=bool(params.get("showDiff", False)),
                 max_elements=int(params.get("maxElements", 500)),
                 max_depth=int(params.get("maxDepth", 12)),
+                ocr_fallback=self._ocr_fallback,
+                window_bounds=target_win_res["bounds"] if target_win_res else None,
+                window_minimized=not bool(target_win_res.get("isOnScreen", True)) if target_win_res else False,
+                capture_window_fn=_capture_for_ocr if target_raw_win is not None else None,
             )
 
         if method == "listActions":
@@ -479,71 +652,122 @@ class CuaHelperServer:
 
         if method == "mouseMove":
             rec = self._get_app_record(str(params["appHandle"]))
+            self._wait_for_input_gap()
             if "elementId" in params:
                 gx_f, gy_f = self._snapshots.get_element_center(
                     rec.app_handle, str(params["snapshotId"]), str(params["elementId"])
                 )
                 gx, gy = int(round(gx_f)), int(round(gy_f))
                 wid = params.get("windowId")
-                pointer = {"x": gx, "y": gy, "gesture": {"kind": "move"}} if wid else None
+                pointer = None
+                win_bounds: Optional[Dict[str, float]] = None
+                if wid:
+                    _, win_bounds = self._resolve_window(rec, str(wid))
+                    pointer = self._local_pointer_for_window(win_bounds, gx_f, gy_f, {"kind": "move"})
                 self._wait_for_prepare_dispatch(req_id, prepare_flag, pointer)
-                return do_mouse_move(gx, gy)
+                if prepare_flag:
+                    self._wait_for_input_gap()
+                    if wid and win_bounds is not None:
+                        self._verify_window_for_pointer(rec, str(wid), win_bounds, check_pos=True)
+                self._mark_agent_input(0.25)
+                try:
+                    return do_mouse_move(gx, gy)
+                finally:
+                    self._mark_agent_input(0.2)
             wid = str(params["windowId"])
             _, bounds = self._resolve_window(rec, wid)
+            self._check_screenshot_bounds(wid, bounds)
             lx, ly = float(params["x"]), float(params["y"])
             self._wait_for_prepare_dispatch(req_id, prepare_flag, {"x": lx, "y": ly, "gesture": {"kind": "move"}})
+            if prepare_flag:
+                self._wait_for_input_gap()
+                _, bounds = self._verify_window_for_pointer(rec, wid, bounds, check_pos=True)
             gx, gy = to_global_coords(bounds, lx, ly)
-            return do_mouse_move(gx, gy)
+            self._mark_agent_input(0.25)
+            try:
+                return do_mouse_move(gx, gy)
+            finally:
+                self._mark_agent_input(0.2)
 
         if method == "click":
             rec = self._get_app_record(str(params["appHandle"]))
+            self._wait_for_input_gap()
             button = str(params.get("mouseButton") or "left")
             count = int(params.get("clickCount") or 1)
             mods = list(params.get("modifiers") or [])
             hold_ms = params.get("holdMs")
+            suppress_s = max(0.25, (hold_ms or 0) / 1000.0 + 0.25)
             if "elementId" in params:
                 gx_f, gy_f = self._snapshots.get_element_center(
                     rec.app_handle, str(params["snapshotId"]), str(params["elementId"])
                 )
                 gx, gy = int(round(gx_f)), int(round(gy_f))
                 wid = params.get("windowId")
-                pointer = (
-                    {"x": gx, "y": gy, "gesture": {"kind": "click", "count": count, "holdMs": int(hold_ms or 0)}}
-                    if wid
-                    else None
-                )
+                pointer = None
+                win_bounds = None
+                if wid:
+                    _, win_bounds = self._resolve_window(rec, str(wid))
+                    pointer = self._local_pointer_for_window(
+                        win_bounds,
+                        gx_f,
+                        gy_f,
+                        {"kind": "click", "count": count, "holdMs": int(hold_ms or 0)},
+                    )
                 self._wait_for_prepare_dispatch(req_id, prepare_flag, pointer)
-                return do_click(gx, gy, button=button, count=count, modifiers=mods, hold_ms=hold_ms, cancel_event=self._cancel_event)
+                if prepare_flag:
+                    self._wait_for_input_gap()
+                    if wid and win_bounds is not None:
+                        self._verify_window_for_pointer(rec, str(wid), win_bounds, check_pos=True)
+                self._mark_agent_input(suppress_s)
+                try:
+                    return do_click(gx, gy, button=button, count=count, modifiers=mods, hold_ms=hold_ms, cancel_event=self._cancel_event)
+                finally:
+                    self._mark_agent_input(0.2)
             wid = str(params["windowId"])
             _, bounds = self._resolve_window(rec, wid)
+            self._check_screenshot_bounds(wid, bounds)
             lx, ly = float(params["x"]), float(params["y"])
             self._wait_for_prepare_dispatch(
                 req_id,
                 prepare_flag,
                 {"x": lx, "y": ly, "gesture": {"kind": "click", "count": count, "holdMs": int(hold_ms or 0)}},
             )
+            if prepare_flag:
+                self._wait_for_input_gap()
+                _, bounds = self._verify_window_for_pointer(rec, wid, bounds, check_pos=True)
             gx, gy = to_global_coords(bounds, lx, ly)
-            return do_click(gx, gy, button=button, count=count, modifiers=mods, hold_ms=hold_ms, cancel_event=self._cancel_event)
+            self._mark_agent_input(suppress_s)
+            try:
+                return do_click(gx, gy, button=button, count=count, modifiers=mods, hold_ms=hold_ms, cancel_event=self._cancel_event)
+            finally:
+                self._mark_agent_input(0.2)
 
         if method == "toggleMouse":
             rec = self._get_app_record(str(params["appHandle"]))
+            self._wait_for_input_gap()
             wid = str(params["windowId"])
             self._resolve_window(rec, wid)
             button = str(params["mouseButton"])
             direction = str(params["direction"])
             mode = "system" if params.get("useSystemInput") else "window"
-            if direction == "down":
-                mouse_down(button)
-                self._held.record_mouse(rec.app_handle, wid, button, mode)
-            else:
-                mouse_up(button)
-                self._held.remove_mouse(wid, button)
+            self._mark_agent_input(0.25)
+            try:
+                if direction == "down":
+                    mouse_down(button)
+                    self._held.record_mouse(rec.app_handle, wid, button, mode)
+                else:
+                    mouse_up(button)
+                    self._held.remove_mouse(wid, button)
+            finally:
+                self._mark_agent_input(0.2)
             return {"dispatched": True}
 
         if method == "drag":
             rec = self._get_app_record(str(params["appHandle"]))
+            self._wait_for_input_gap()
             wid = str(params["windowId"])
             _, bounds = self._resolve_window(rec, wid)
+            self._check_screenshot_bounds(wid, bounds)
             fx, fy = float(params["fromX"]), float(params["fromY"])
             tx, ty = float(params["toX"]), float(params["toY"])
             dur = int(params.get("durationMs", 400))
@@ -553,49 +777,69 @@ class CuaHelperServer:
                 prepare_flag,
                 {"x": fx, "y": fy, "gesture": {"kind": "drag", "toX": tx, "toY": ty, "durationMs": dur}},
             )
+            if prepare_flag:
+                self._wait_for_input_gap()
+                _, bounds = self._verify_window_for_pointer(rec, wid, bounds, check_pos=True)
             fgx, fgy = to_global_coords(bounds, fx, fy)
             tgx, tgy = to_global_coords(bounds, tx, ty)
-            return do_drag(
-                fgx,
-                fgy,
-                tgx,
-                tgy,
-                button=str(params.get("mouseButton") or "left"),
-                modifiers=list(params.get("modifiers") or []),
-                duration_ms=dur,
-                steps=steps,
-                cancel_event=self._cancel_event,
-            )
+            self._mark_agent_input(max(0.3, dur / 1000.0 + 0.3))
+            try:
+                return do_drag(
+                    fgx,
+                    fgy,
+                    tgx,
+                    tgy,
+                    button=str(params.get("mouseButton") or "left"),
+                    modifiers=list(params.get("modifiers") or []),
+                    duration_ms=dur,
+                    steps=steps,
+                    cancel_event=self._cancel_event,
+                )
+            finally:
+                self._mark_agent_input(0.2)
 
         if method == "scroll":
             rec = self._get_app_record(str(params["appHandle"]))
+            self._wait_for_input_gap()
             wid = str(params["windowId"])
             _, bounds = self._resolve_window(rec, wid)
+            self._check_screenshot_bounds(wid, bounds)
             lx, ly = float(params["x"]), float(params["y"])
             self._wait_for_prepare_dispatch(req_id, prepare_flag, {"x": lx, "y": ly, "gesture": {"kind": "move"}})
+            if prepare_flag:
+                self._wait_for_input_gap()
+                _, bounds = self._verify_window_for_pointer(rec, wid, bounds, check_pos=True)
             gx, gy = to_global_coords(bounds, lx, ly)
-            return do_scroll(gx, gy, int(params["deltaLinesX"]), int(params["deltaLinesY"]))
+            self._mark_agent_input(0.25)
+            try:
+                return do_scroll(gx, gy, int(params["deltaLinesX"]), int(params["deltaLinesY"]))
+            finally:
+                self._mark_agent_input(0.2)
 
         if method == "typeText":
             rec = self._get_app_record(str(params["appHandle"]))
+            self._wait_for_input_gap()
             self._wait_for_prepare_dispatch(req_id, prepare_flag, None)
             self._ensure_window_focus_for_keyboard(rec, params.get("windowId"))
             return do_type_text(str(params.get("text") or ""))
 
         if method == "paste":
             rec = self._get_app_record(str(params["appHandle"]))
+            self._wait_for_input_gap()
             self._wait_for_prepare_dispatch(req_id, prepare_flag, None)
             self._ensure_window_focus_for_keyboard(rec, params.get("windowId"))
             return do_paste(str(params.get("text") or ""), int(params.get("maxClipboardBytes", 1_048_576)))
 
         if method == "pressKey":
             rec = self._get_app_record(str(params["appHandle"]))
+            self._wait_for_input_gap()
             self._wait_for_prepare_dispatch(req_id, prepare_flag, None)
             self._ensure_window_focus_for_keyboard(rec, params.get("windowId"))
             return do_press_key(str(params["key"]), list(params.get("modifiers") or []))
 
         if method == "sendKeyEvent":
             rec = self._get_app_record(str(params["appHandle"]))
+            self._wait_for_input_gap()
             self._wait_for_prepare_dispatch(req_id, prepare_flag, None)
             self._ensure_window_focus_for_keyboard(rec, params.get("windowId"))
             key = str(params["key"])
@@ -640,6 +884,10 @@ class CuaHelperServer:
     def serve(self) -> int:
         # Ensure wayland env defaults are populated for child/Wayland calls
         os.environ.update(wayland_env())
+        if self._enable_monitor and self._monitor is None:
+            self._monitor = WaylandSessionMonitor()
+            self._owns_monitor = True
+            self._monitor.start(timeout_s=1.0)
         worker = threading.Thread(target=self._worker_loop, daemon=True)
         worker.start()
 
@@ -673,4 +921,6 @@ class CuaHelperServer:
             self._req_queue.put(None)
             worker.join(timeout=5.0)
             self._held.release_all()
+            if self._owns_monitor and self._monitor is not None:
+                self._monitor.stop()
         return 0

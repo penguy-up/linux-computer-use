@@ -5,7 +5,7 @@ from __future__ import annotations
 import difflib
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 try:
     import gi
@@ -20,6 +20,25 @@ except Exception:
 
 from ..wayland.outputs import get_desktop_geometry, get_displays
 from .errors import HelperError
+
+
+@dataclass(frozen=True)
+class VirtualOcrNode:
+    """Synthetic accessibility element backed by RapidOCR text detection."""
+
+    text: str
+    confidence: float
+    x: float
+    y: float
+    width: float
+    height: float
+    local_x: float
+    local_y: float
+    role: str = "ocr text"
+
+    @property
+    def center(self) -> Tuple[float, float]:
+        return (self.x + self.width / 2.0, self.y + self.height / 2.0)
 
 
 @dataclass
@@ -242,12 +261,19 @@ class SnapshotStore:
         show_diff: bool = False,
         max_elements: int = 500,
         max_depth: int = 12,
+        ocr_fallback: bool = True,
+        ocr_min_atspi_nodes: int = 5,
+        window_bounds: Optional[Dict[str, float]] = None,
+        window_minimized: bool = False,
+        capture_window_fn: Optional[Callable[[], Any]] = None,
     ) -> Dict[str, Any]:
         snap_id = f"snap-{uuid.uuid4().hex[:12]}"
         elements: Dict[str, Any] = {}
         lines: List[str] = []
         truncated = False
         unreadable = False
+        counter = [0]
+        meaningful_atspi = [0]
 
         atspi_app = _find_atspi_app(pid, app_id, app_name)
         if atspi_app is None:
@@ -259,8 +285,6 @@ class SnapshotStore:
                 unreadable = True
                 lines.append(f"# Window {window_id} has no accessible root")
             else:
-                counter = [0]
-
                 def visit(node: Any, depth: int) -> None:
                     nonlocal truncated, unreadable
                     if counter[0] >= max_elements:
@@ -278,6 +302,8 @@ class SnapshotStore:
                             elements[eid] = node
                             nm = (node.get_name() or "").replace('"', '\\"')
                             lines.append(f'{"  " * depth}[{eid}] {role} "{nm}" (collapsed)')
+                            if nm:
+                                meaningful_atspi[0] += 1
                             return
 
                     counter[0] += 1
@@ -297,6 +323,8 @@ class SnapshotStore:
                     actions = _element_actions(node)
                     if actions:
                         parts.append(f"actions=[{','.join(actions)}]")
+                    if name or preview is not None or actions:
+                        meaningful_atspi[0] += 1
                     if details:
                         try:
                             comp = node.get_component_iface()
@@ -334,6 +362,30 @@ class SnapshotStore:
 
                 visit(root, 0)
 
+        if (
+            ocr_fallback
+            and not window_minimized
+            and capture_window_fn is not None
+            and window_bounds is not None
+            and window_bounds.get("width", 0) > 0
+            and window_bounds.get("height", 0) > 0
+            and meaningful_atspi[0] < ocr_min_atspi_nodes
+            and counter[0] < max_elements
+        ):
+            ocr_truncated = self._append_ocr_virtual_nodes(
+                elements=elements,
+                lines=lines,
+                counter=counter,
+                window_bounds=window_bounds,
+                capture_window_fn=capture_window_fn,
+                details=details,
+                max_elements=max_elements,
+            )
+            if ocr_truncated:
+                truncated = True
+            if any(isinstance(v, VirtualOcrNode) for v in elements.values()):
+                unreadable = False
+
         snap = Snapshot(snapshot_id=snap_id, window_id=window_id, elements=elements, lines=lines)
         self._current[app_handle] = snap
 
@@ -368,6 +420,89 @@ class SnapshotStore:
             result["hasUnreadableElements"] = True
         return result
 
+    def _append_ocr_virtual_nodes(
+        self,
+        elements: Dict[str, Any],
+        lines: List[str],
+        counter: List[int],
+        window_bounds: Dict[str, float],
+        capture_window_fn: Callable[[], Any],
+        details: bool,
+        max_elements: int,
+    ) -> bool:
+        try:
+            from ..vision.ocr import extract_text_boxes, is_ocr_available
+        except Exception:
+            return False
+
+        ok, _reason = is_ocr_available()
+        if not ok:
+            return False
+
+        try:
+            img = capture_window_fn()
+        except Exception:
+            return False
+        if img is None:
+            return False
+        try:
+            img_w, img_h = img.size
+        except Exception:
+            return False
+        if img_w <= 0 or img_h <= 0:
+            return False
+
+        try:
+            boxes = extract_text_boxes(img, min_confidence=0.5)
+        except Exception:
+            return False
+        if not boxes:
+            return False
+
+        scale_x = float(window_bounds["width"]) / float(img_w)
+        scale_y = float(window_bounds["height"]) / float(img_h)
+        wx = float(window_bounds.get("x", 0.0))
+        wy = float(window_bounds.get("y", 0.0))
+
+        boxes_sorted = sorted(
+            boxes,
+            key=lambda b: (round(b["y"] * scale_y / 24.0), round(b["x"] * scale_x / 16.0), str(b.get("text", ""))),
+        )
+
+        ocr_truncated = False
+        lines.append("# RapidOCR virtual elements (AT-SPI sparse; click by elementId supported)")
+        for b in boxes_sorted:
+            if counter[0] >= max_elements:
+                ocr_truncated = True
+                break
+            counter[0] += 1
+            eid = f"e{counter[0]}"
+            lx = float(b["x"]) * scale_x
+            ly = float(b["y"]) * scale_y
+            lw = max(1.0, float(b["width"]) * scale_x)
+            lh = max(1.0, float(b["height"]) * scale_y)
+            gx = wx + lx
+            gy = wy + ly
+            text = str(b.get("text") or "").strip()
+            conf = float(b.get("confidence") or 0.0)
+            vnode = VirtualOcrNode(
+                text=text,
+                confidence=conf,
+                x=gx,
+                y=gy,
+                width=lw,
+                height=lh,
+                local_x=lx,
+                local_y=ly,
+            )
+            elements[eid] = vnode
+            safe_text = text.replace('"', '\\"')
+            parts = [f'  [{eid}] {vnode.role} "{safe_text}"']
+            if details:
+                parts.append(f"bounds=({int(round(gx))},{int(round(gy))},{int(round(lw))}x{int(round(lh))})")
+            lines.append(" ".join(parts))
+        return ocr_truncated
+
     def _get_element(self, app_handle: str, snapshot_id: str, element_id: str) -> Any:
         snap = self._current.get(app_handle)
         if snap is None or snap.snapshot_id != snapshot_id:
@@ -382,6 +517,8 @@ class SnapshotStore:
 
     def list_actions(self, app_handle: str, snapshot_id: str, element_id: str) -> List[str]:
         node = self._get_element(app_handle, snapshot_id, element_id)
+        if isinstance(node, VirtualOcrNode):
+            return []
         return _element_actions(node)
 
     def get_action_schema(self, action: str) -> Dict[str, Any]:
@@ -401,6 +538,8 @@ class SnapshotStore:
 
     def invoke(self, app_handle: str, snapshot_id: str, element_id: str) -> Dict[str, Any]:
         node = self._get_element(app_handle, snapshot_id, element_id)
+        if isinstance(node, VirtualOcrNode):
+            return {"dispatched": False}
         try:
             act = node.get_action_iface()
             if not act or act.get_n_actions() == 0:
@@ -421,6 +560,8 @@ class SnapshotStore:
         if action == "SetValue":
             return self.set_value(app_handle, snapshot_id, element_id, argument)
         node = self._get_element(app_handle, snapshot_id, element_id)
+        if isinstance(node, VirtualOcrNode):
+            return {"dispatched": False}
         try:
             act = node.get_action_iface()
             if not act:
@@ -434,6 +575,8 @@ class SnapshotStore:
 
     def set_value(self, app_handle: str, snapshot_id: str, element_id: str, value: Any) -> Dict[str, Any]:
         node = self._get_element(app_handle, snapshot_id, element_id)
+        if isinstance(node, VirtualOcrNode):
+            return {"dispatched": False}
         try:
             ed = node.get_editable_text_iface()
             if ed is not None:
@@ -469,6 +612,11 @@ class SnapshotStore:
         selection_type: str = "text",
     ) -> Dict[str, Any]:
         node = self._get_element(app_handle, snapshot_id, element_id)
+        if isinstance(node, VirtualOcrNode):
+            raise HelperError(
+                "UNSUPPORTED_ACTION",
+                f"Element '{element_id}' is a virtual OCR element and does not expose AT-SPI Text",
+            )
         try:
             txt_iface = node.get_text_iface()
         except Exception:
@@ -514,6 +662,8 @@ class SnapshotStore:
 
     def get_element_center(self, app_handle: str, snapshot_id: str, element_id: str) -> Tuple[float, float]:
         node = self._get_element(app_handle, snapshot_id, element_id)
+        if isinstance(node, VirtualOcrNode):
+            return node.center
         try:
             comp = node.get_component_iface()
             if comp:

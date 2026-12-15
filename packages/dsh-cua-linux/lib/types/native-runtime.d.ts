@@ -8,6 +8,10 @@ export interface LinuxRuntimeOptions {
     display?: string;
     restoreCursor: boolean;
     restoreFocus: boolean;
+    inputGapMs?: number;
+    userActivePolicy?: 'wait' | 'reject';
+    inputGapWaitTimeoutMs?: number;
+    ocrFallback?: boolean;
 }
 /**
  * Create an Agent-scoped NativeChannel backed by `scripts/dsh_cua_helper.sh`.

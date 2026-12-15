@@ -188,6 +188,66 @@ class WaylandConnection:
                 return events
             self._buf += chunk
 
+    def _pop_buffered_events(self) -> List[Tuple[int, int, bytes]]:
+        """Unpack all complete Wayland events currently buffered in self._buf."""
+        events: List[Tuple[int, int, bytes]] = []
+        while len(self._buf) >= 8:
+            oid, size_op = struct.unpack_from("<II", self._buf, 0)
+            size = size_op >> 16
+            op = size_op & 0xFFFF
+            if size < 8:
+                raise RuntimeError(f"Invalid Wayland message size: {size}")
+            if len(self._buf) < size:
+                break
+            payload = self._buf[8:size]
+            self._buf = self._buf[size:]
+
+            # wl_display.error (oid=1, op=0)
+            if oid == 1 and op == 0:
+                err_obj, code = struct.unpack_from("<II", payload, 0)
+                msg, _ = unpack_string(payload, 8)
+                raise WaylandProtocolError(err_obj, code, msg)
+
+            # wl_display.delete_id (oid=1, op=1)
+            if oid == 1 and op == 1:
+                continue
+
+            events.append((oid, op, payload))
+        return events
+
+    def drain_available(self) -> Optional[List[Tuple[int, int, bytes]]]:
+        """Perform a single non-blocking read and return buffered events, or None on EOF."""
+        if self._sock is None:
+            raise RuntimeError("WaylandConnection is not connected")
+
+        chunk = b""
+        eof = False
+        self._sock.setblocking(False)
+        try:
+            try:
+                if hasattr(self._sock, "recvmsg"):
+                    chunk, ancdata, _flags, _addr = self._sock.recvmsg(65536, socket.CMSG_SPACE(64 * 4))
+                    for cmsg_level, cmsg_type, cmsg_data in ancdata:
+                        if cmsg_level == socket.SOL_SOCKET and cmsg_type == socket.SCM_RIGHTS:
+                            usable = len(cmsg_data) - (len(cmsg_data) % 4)
+                            if usable > 0:
+                                self._recv_fds.extend(struct.unpack(f"<{usable // 4}i", cmsg_data[:usable]))
+                else:
+                    chunk = self._sock.recv(65536)
+                if not chunk:
+                    eof = True
+            except (BlockingIOError, socket.timeout):
+                chunk = b""
+        finally:
+            self._sock.settimeout(self.timeout)
+
+        if chunk:
+            self._buf += chunk
+        events = self._pop_buffered_events()
+        if eof and not events:
+            return None
+        return events
+
     def roundtrip(self, timeout: Optional[float] = None) -> List[Tuple[int, int, bytes]]:
         """Perform wl_display.sync and return all events received before wl_callback.done."""
         sync_id = self.alloc_id()

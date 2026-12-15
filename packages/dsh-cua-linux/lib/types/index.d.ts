@@ -11,6 +11,10 @@ export interface Config extends CuaConfig {
     display?: string;
     restoreCursor: boolean;
     restoreFocus: boolean;
+    inputGapMs: number;
+    userActivePolicy: 'wait' | 'reject';
+    inputGapWaitTimeoutMs: number;
+    ocrFallback: boolean;
 }
 /** Validate Linux provider configuration. */
 export declare const Config: Schema<Record<string, unknown>, Config>;
