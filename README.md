@@ -3,7 +3,7 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Deepin](https://img.shields.io/badge/Deepin%20OS-V25.3.0%20Wayland-0078d7.svg)](https://www.deepin.org/)
 [![Compositor](https://img.shields.io/badge/Compositor-Treeland%20(wlroots)-success.svg)](https://github.com/linuxdeepin/treeland)
-[![Version](https://img.shields.io/badge/version-v1.5.0-green.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-v1.6.0-green.svg)](pyproject.toml)
 
 简体中文 | [English](README.en.md)
 

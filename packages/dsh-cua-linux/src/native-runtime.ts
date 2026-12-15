@@ -1,6 +1,7 @@
 /** Managed subprocess channel to the persistent Python DSH CUA helper. */
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
@@ -37,8 +38,12 @@ export function createLinuxChannel(
   if (options.restoreCursor) env.DCU_RESTORE_CURSOR = '1'
   if (options.restoreFocus) env.DCU_RESTORE_FOCUS = '1'
 
+  const argv = existsSync(config.helperPath)
+    ? [config.helperPath]
+    : ['python3', '-m', 'deepin_computer_use.dsh_helper']
+
   const handle = owner.subprocess.spawn({
-    argv: [config.helperPath],
+    argv,
     cwd: config.cwd,
     env,
     graceMs: config.graceMs,

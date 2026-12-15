@@ -41,6 +41,7 @@
     "lib/types/**/*.d.ts.map",
     "lib/**/*.js.map",
     "cordis.patch.yml",
+    "README.md",
     "src"
   ],
   "peerDependencies": {
