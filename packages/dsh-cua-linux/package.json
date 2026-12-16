@@ -1,7 +1,7 @@
 {
   "name": "@penguy-up/dsh-cua-linux",
   "description": "Linux Treeland Wayland + AT-SPI2 Computer Use provider for DeepSeek Harness",
-  "version": "0.1.0",
+  "version": "1.7.1",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/penguy-up/linux-computer-use.git",
@@ -19,13 +19,17 @@
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },
+  "engines": {
+    "dsh": ">=0.3.0-rc.2 <0.4.0-0"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
     "compatibility": {
       "dshReleases": {
-        "0.3.0-rc.2+": "compatible"
+        "0.3.0-rc.2": "compatible",
+        "0.3.0-rc.3+": "compatible"
       }
     }
   },
@@ -46,7 +50,7 @@
   ],
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.2.0 <5.0.0",
-    "@deepseek-ai/schemastery": ">=3.20.0 <4.0.0",
+    "@deepseek-ai/schemastery": ">=3.18.0 <4.0.0",
     "@deepseek-ai/dsh-agent": ">=0.3.0-alpha.1 <0.4.0-0",
     "@deepseek-ai/dsh-computer-use": ">=0.3.0-alpha.1 <0.4.0-0",
     "@deepseek-ai/dsh-cua": ">=0.3.0-alpha.1 <0.4.0-0",

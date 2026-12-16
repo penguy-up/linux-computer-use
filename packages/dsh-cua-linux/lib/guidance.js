@@ -17,7 +17,7 @@ const methodDetails = new Map([
     ],
     [
         'getAccessibilityTree',
-        'Set maxElements (1..10000) and maxDepth (1..100). Element IDs are opaque strings like "e12" valid for the current snapshotId. Prefer AT-SPI invoke(), setValue(), and selectText() for Level 4 background control without stealing focus or moving the cursor.',
+        'Set maxElements (1..10000) and maxDepth (1..100). Element IDs are opaque strings like "e12" valid for the current snapshotId. Prefer AT-SPI invoke(), setValue(), and selectText() for Level 4 background control without stealing focus or moving the cursor. When AT-SPI nodes are sparse (e.g., Electron or custom-rendered apps), the Linux helper automatically synthesizes virtual RapidOCR elements that support click(elementId).',
     ],
     [
         'screenshot',

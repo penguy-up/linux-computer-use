@@ -18,6 +18,10 @@ export interface LinuxRuntimeOptions {
   display?: string
   restoreCursor: boolean
   restoreFocus: boolean
+  inputGapMs?: number
+  userActivePolicy?: 'wait' | 'reject'
+  inputGapWaitTimeoutMs?: number
+  ocrFallback?: boolean
 }
 
 /**
@@ -37,6 +41,12 @@ export function createLinuxChannel(
   if (options.display) env.DISPLAY = options.display
   if (options.restoreCursor) env.DCU_RESTORE_CURSOR = '1'
   if (options.restoreFocus) env.DCU_RESTORE_FOCUS = '1'
+  if (options.inputGapMs !== undefined) env.DCU_INPUT_GAP_MS = String(Math.max(0, Math.round(options.inputGapMs)))
+  if (options.userActivePolicy) env.DCU_USER_ACTIVE_POLICY = options.userActivePolicy
+  if (options.inputGapWaitTimeoutMs && options.inputGapWaitTimeoutMs > 0) {
+    env.DCU_INPUT_GAP_WAIT_TIMEOUT_MS = String(options.inputGapWaitTimeoutMs)
+  }
+  if (options.ocrFallback !== undefined) env.DCU_OCR_FALLBACK = options.ocrFallback ? '1' : '0'
 
   const argv = existsSync(config.helperPath)
     ? [config.helperPath]

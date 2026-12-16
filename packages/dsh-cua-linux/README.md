@@ -15,7 +15,7 @@ Native Linux (Deepin 25 / Treeland Wayland + AT-SPI2) Computer Use Agent (CUA) p
 
 - Linux Wayland desktop (Deepin 25 / Treeland recommended)
 - Python `>= 3.10` with `deepin-computer-use` (`Pillow`, `evdev`, `python3-gi`, `gir1.2-atspi-2.0`)
-- DeepSeek Harness (`@deepseek-ai/dsh` `>= 0.3.0-rc.2`)
+- DeepSeek Harness (`@deepseek-ai/dsh` `>= 0.3.0-rc.2`, verified on `0.3.0-rc.3`)
 
 ## Installation / 安装
 
@@ -32,7 +32,7 @@ sudo apt install python3-gi gir1.2-atspi-2.0
 2. Install the prebuilt plugin tarball via `dsh plugin add`:
 
 ```bash
-dsh plugin add https://github.com/penguy-up/linux-computer-use/releases/download/v1.6.0/penguy-up-dsh-cua-linux-0.1.0.tgz
+dsh plugin add https://github.com/penguy-up/linux-computer-use/releases/download/v1.7.1/penguy-up-dsh-cua-linux-1.7.1.tgz
 ```
 
 3. Restart your DeepSeek Harness service/app, then open **Settings → Plugins → Computer Use** to verify system status.
