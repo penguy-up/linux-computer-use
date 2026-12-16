@@ -1,6 +1,6 @@
 # Deepin Computer Use 演进路线图（专注 Deepin OS V25 / Treeland，对齐并超越 macOS / Windows CUA）
 
-本文档基于 Deepin OS V25（Treeland / `treeland-protocols`）实机验证与 DeepSeek Harness（`dsh` `0.3.0-rc.2`）原生集成实践，梳理已完成能力、真实差距与下一步演进规划。
+本文档基于 Deepin OS V25（Treeland / `treeland-protocols`）实机验证与 DeepSeek Harness（`dsh` `0.3.0-rc.3`）原生集成实践，梳理已完成能力、真实差距与下一步演进规划。
 
 **核心定位**：**「一核多壳 · 人机共存」**——专注于 Deepin OS V25 + Treeland 合成器，以纯 Python 原生协议驱动为统一内核（`deepin_computer_use`），对外同时输出 **MCP Server**、**DeepSeek Harness 原生 CUA 插件（`@penguy-up/dsh-cua-linux`）** 与 **`trycua/cua` 适配器** 三种形态；不硬拼 Wayland 架构禁止的“后台伪造鼠标”，而是以 **AT-SPI + RapidOCR 混合语义树** 与 **Headless 隔离虚拟桌面** 打造差异化护城河。
 
@@ -8,7 +8,7 @@
 
 ## 一、核心维度对比：Deepin 25 Treeland vs macOS / Windows CUA
 
-| 维度 | 官方 macOS / Windows 能力 | 当前 `deepin-computer-use`（v1.7.0） | 当前状态与实机缺口 |
+| 维度 | 官方 macOS / Windows 能力 | 当前 `deepin-computer-use`（v1.7.1） | 当前状态与实机缺口 |
 | :--- | :--- | :--- | :--- |
 | **图像采集** | `ScreenCaptureKit` / WGC 后台单窗口采集 | 原生 `ext_image_copy_capture_v1`（SHM + `zwp_linux_dmabuf_v1` + `libgbm` 后台单窗抓帧，`grim -` 兜底） | **已追平**（注：Treeland 对最小化窗口暂停合成，需先 `show()` 或跑在 Headless 虚拟桌面） |
 | **多屏 & HiDPI 坐标** | 原生逻辑 Point 坐标统一 | `zxdg_output_v1` + `treeland_output_manager_v2` 主屏识别 + `align_logical` 自动归一化 | **已追平** |
@@ -20,7 +20,7 @@
 
 ---
 
-## 二、已落地里程碑（v1.0 – v1.7.0）
+## 二、已落地里程碑（v1.0 – v1.7.1）
 
 - **v1.0 – v1.4（底层协议与零抢占底座）** ✅
   - `ext_image_copy_capture_v1` SHM 全屏 + DMA-BUF 后台单窗抓帧、`zxdg_output_v1` 多屏 HiDPI 归一化。
@@ -35,6 +35,8 @@
   - **常驻 `WaylandSessionMonitor`**：单一长连接同时订阅 `treeland_foreign_toplevel_manager_v3`（含 `zwlr_foreign_toplevel_manager_v1` 降级）与 `treeland_active_notify_manager_v1`，配合 `identifier`/`handle_id` 稳定 `windowId` 映射、动态 `wl_output.name` 解析、断线指数退避重连及 `WINDOW_CHANGED` 校验。
   - **`inputGap` 防撞车与自激抑制**：`dsh_helper` 支持 `inputGapMs` / `userActivePolicy`（`wait` | `reject`）/ `inputGapWaitTimeoutMs`，并在指针注入前后设置抑制窗口过滤迟到去抖事件，避免连续操作自激。
   - **AT-SPI + RapidOCR 混合虚拟无障碍树**：当目标窗口未最小化且有效 AT-SPI 节点 `< 5` 个时，自动截取后台窗口帧运行 RapidOCR，按 HiDPI 比例换算为全局逻辑坐标的 `VirtualOcrNode`，无缝支持 `getState`、`showDiff`、`maxElements` 截断标记与 `click(elementId)`。
+- **v1.7.1（`dsh v0.3.0-rc.3` 适配）** ✅
+  - 新增 `engines.dsh`（`>=0.3.0-rc.2 <0.4.0-0`）官方兼容性声明并更新 `dshReleases`（支持 `0.3.0-rc.2` 与 `0.3.0-rc.3+`）；放宽 `@deepseek-ai/schemastery` peerDependencies 下界至 `>=3.18.0 <4.0.0` 以消除 `dsh-market` 宿主版本告警，并基于 `dsh 0.3.0-rc.3` 类型定义重新编译验证。
 
 ---
 
