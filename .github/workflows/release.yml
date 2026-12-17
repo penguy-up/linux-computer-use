@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   release:
@@ -29,6 +30,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: "22"
+          registry-url: "https://registry.npmjs.org"
 
       - name: Install Python test and build dependencies
         run: |
@@ -96,3 +98,18 @@ jobs:
           else
             gh release create "$TAG" dist/* --title "$TAG" --generate-notes
           fi
+
+      - name: Publish @penguy-up/dsh-cua-linux to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VER: ${{ steps.version.outputs.ver }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "Skipping npm publish: NPM_TOKEN secret is not configured."
+            exit 0
+          fi
+          if npm view "@penguy-up/dsh-cua-linux@${VER}" version >/dev/null 2>&1; then
+            echo "@penguy-up/dsh-cua-linux@${VER} is already published on npm; skipping."
+            exit 0
+          fi
+          npm publish "dist/penguy-up-dsh-cua-linux-${VER}.tgz" --access public --provenance

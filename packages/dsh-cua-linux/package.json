@@ -35,6 +35,20 @@
     }
   },
   "license": "Apache-2.0",
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "computer-use",
+    "cua",
+    "linux",
+    "wayland",
+    "treeland",
+    "at-spi"
+  ],
   "os": [
     "linux"
   ],
