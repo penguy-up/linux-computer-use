@@ -8,7 +8,7 @@
 
 ## 一、核心维度对比：Deepin 25 Treeland vs macOS / Windows CUA
 
-| 维度 | 官方 macOS / Windows 能力 | 当前 `deepin-computer-use`（v1.8.0） | 当前状态与实机缺口 |
+| 维度 | 官方 macOS / Windows 能力 | 当前 `deepin-computer-use`（v1.8.1） | 当前状态与实机缺口 |
 | :--- | :--- | :--- | :--- |
 | **图像采集** | `ScreenCaptureKit` / WGC 后台单窗口采集 | 原生 `ext_image_copy_capture_v1`（SHM + `zwp_linux_dmabuf_v1` + `libgbm` 后台单窗抓帧，`grim -` 兜底） | **已追平**（注：Treeland 对最小化窗口暂停合成，需先 `show()` 或跑在 Headless 虚拟桌面） |
 | **多屏 & HiDPI 坐标** | 原生逻辑 Point 坐标统一 | `zxdg_output_v1` + `treeland_output_manager_v2` 主屏识别 + `align_logical` 自动归一化 | **已追平** |
@@ -20,7 +20,7 @@
 
 ---
 
-## 二、已落地里程碑（v1.0 – v1.8.0）
+## 二、已落地里程碑（v1.0 – v1.8.1）
 
 - **v1.0 – v1.4（底层协议与零抢占底座）** ✅
   - `ext_image_copy_capture_v1` SHM 全屏 + DMA-BUF 后台单窗抓帧、`zxdg_output_v1` 多屏 HiDPI 归一化。
@@ -42,20 +42,21 @@
   - **AT-SPI 密码框硬屏蔽**：`atspi/tree.py`、`SnapshotStore` 与 `SoM` 对 `PASSWORD_TEXT` / `password text` 强制脱敏并跳过子节点；`perform_accessibility_action` 对密码控件直接拒绝触发。
   - **进程身份防复用绑定（`pid + start_time`）**：新增 `proc_identity.py` 解析 `/proc/<pid>/stat` 启动时间，覆盖 `WaylandSessionMonitor`、`apps.py`（含 `launch_app_record`）、`accessibility.py` 与 `server.py`。
   - **协议单一真源与五段耗时诊断**：新增 `protocol/dsh-helper.v1.json`（JSON Schema Draft 2020-12）+ 三端一致性校验测试，并在 `dsh_helper` 中独立上报 `capture` / `atspi` / `ocr` / `input` 阶段耗时；`safety.py` 英文高危点击词改为词边界匹配。
+- **v1.8.1（`findApps` 兼容修复与无 `python3-gi` CI 兜底）** ✅
+  - **`findApps` 兼容修复（`displayName`）**：`dsh_helper/apps.py` `find_apps` 补齐 `displayName` 字段，修复 `@deepseek-ai/dsh-cua` `AppsResult.parse` 的 `ZodError`。
+  - **无 `python3-gi` CI 环境兜底**：`atspi/tree.py` 补齐 `Atspi = None` 占位，修复 `ubuntu-latest` 无 `gi` 环境下的 Release/CI 单测失败。
 
 ---
 
-## 三、下一步演进规划（v1.8.x → v2.0）
+## 三、下一步演进规划（v1.8.2 → v2.0）
 
 > 同步跟随 **DeepSeek Harness（`dsh`）** 官方版本节奏（当前已对齐 `dsh 0.3.0-rc.4`，持续跟踪 `@deepseek-ai/dsh-cua`、`cua/operation-prepare`、`NativeOnlyOperations` 与 `@deepseek-ai/dsh-cua-animations` `cuaAnimationPreference`）。
 
-### 1. v1.8.1 – v1.8.2 · 急停、基准与坐标精修
-- **v1.8.1（急停与契约加固）**：
-  - **全局急停热键（Kill Switch）**：引入 OS 级全局双按 `Esc` / `GlobalShortcuts` Portal 急停监听，触发后立即中止活跃操作并逆序释放全部 `heldInputs`。
-  - **方法级 Schema 校验**：将 `protocol/dsh-helper.v1.json` 从 Envelope 级扩展至 25 个公开方法 + 6 个 `NativeOnlyOperations` 的参数与返回值校验，并跟进 `dsh 0.3.0` 正式版。
-- **v1.8.2（基准与坐标精修）**：
-  - **`--bench` 延迟基准**：基于五段耗时打点输出 `capture / atspi / ocr / input / total` 的 `p50 / p95` 基准表。
-  - **非最大化窗口全局坐标增强**与**密码框写入 HITL 审批闭环**。
+### 1. v1.8.2 · 急停、基准与坐标精修
+- **全局急停热键（Kill Switch）**：引入 OS 级全局双按 `Esc` / `GlobalShortcuts` Portal 急停监听，触发后立即中止活跃操作并逆序释放全部 `heldInputs`。
+- **方法级 Schema 校验**：将 `protocol/dsh-helper.v1.json` 从 Envelope 级扩展至 25 个公开方法 + 6 个 `NativeOnlyOperations` 的参数与返回值校验，并跟进 `dsh 0.3.0` 正式版。
+- **`--bench` 延迟基准**：基于五段耗时打点输出 `capture / atspi / ocr / input / total` 的 `p50 / p95` 基准表。
+- **非最大化窗口全局坐标增强**与**密码框写入 HITL 审批闭环**。
 
 ### 2. v1.9.0 · DSH 隔离桌面与视觉覆盖层
 - **DSH 原生 Headless 隔离模式（Fail-Closed）**：在 `@penguy-up/dsh-cua-linux` 与 `dsh_helper` 中完整透出 `isolatedDesktop` 与 `isolatedDesktopBackend`，打通 `socket_path` 至采集、虚拟指针与非 AM 启动链，启动失败时 Fail-Closed 报错不回退宿主桌面。

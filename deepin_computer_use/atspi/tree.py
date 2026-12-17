@@ -12,6 +12,7 @@ try:
     from gi.repository import Atspi
     HAVE_ATSPI = True
 except Exception:
+    Atspi = None  # type: ignore[assignment]
     HAVE_ATSPI = False
 
 # Cache of node_id -> AtspiAccessible from the most recent get_accessibility_tree call

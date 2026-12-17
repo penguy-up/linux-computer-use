@@ -316,7 +316,7 @@ def find_apps(query: Optional[str], max_app_matches: int = 100) -> List[Dict[str
     running_ids = {r["id"].lower() for r in running}
     running_bundles = {str(r.get("bundleId") or "").lower() for r in running}
 
-    all_rows: List[Dict[str, Any]] = list(running)
+    all_rows: List[Dict[str, Any]] = [{**r, "displayName": r["name"]} for r in running]
     for entry in catalog:
         if entry.no_display:
             continue
@@ -328,6 +328,7 @@ def find_apps(query: Optional[str], max_app_matches: int = 100) -> List[Dict[str
                 "id": entry.desktop_id,
                 "identity": f"desktop:{entry.desktop_id}",
                 "name": entry.name,
+                "displayName": entry.name,
                 "bundleId": entry.desktop_id,
                 "isRunning": False,
             }

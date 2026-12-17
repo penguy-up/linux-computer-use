@@ -12,6 +12,8 @@ from PIL import Image
 
 from deepin_computer_use.dsh_helper.accessibility import SnapshotStore
 from deepin_computer_use.dsh_helper.apps import (
+    DesktopCatalogEntry,
+    find_apps,
     format_get_app_result,
     icon_file_to_data_uri,
     resolve_app,
@@ -59,6 +61,37 @@ class TestAppsAndIcons:
             assert payload["appHandle"] == "app-abc123"
             assert re.match(r"^[a-f0-9]{64}$", payload["authorization"]["id"])
             assert "cua.id" not in payload["authorization"].get("attributes", {})
+
+    def test_find_apps_includes_display_name_for_running_and_installed(self):
+        running = [
+            {
+                "id": "org.demo.running",
+                "identity": "pid:123:org.demo.running",
+                "name": "Demo Running",
+                "bundleId": "org.demo.running",
+                "isRunning": True,
+                "pid": 123,
+            }
+        ]
+        catalog = [
+            DesktopCatalogEntry(desktop_id="org.demo.installed", name="Demo Installed"),
+        ]
+        with patch("deepin_computer_use.dsh_helper.apps._build_desktop_catalog", return_value=catalog), patch(
+            "deepin_computer_use.dsh_helper.apps._running_apps", return_value=running
+        ):
+            all_rows = find_apps(None)
+            assert len(all_rows) == 2
+            for row in all_rows:
+                assert row["displayName"] == row["name"]
+                assert row["id"]
+                assert row["identity"]
+                assert isinstance(row["isRunning"], bool)
+            assert all_rows[0]["pid"] == 123
+            assert "pid" not in all_rows[1]
+
+            filtered = find_apps("demo")
+            assert len(filtered) == 2
+            assert all(r["displayName"] == r["name"] for r in filtered)
 
 
 class TestAccessibilitySnapshots:

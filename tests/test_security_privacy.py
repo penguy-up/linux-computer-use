@@ -264,7 +264,7 @@ class TestPasswordMasking:
         desktop.get_child_at_index.return_value = app
 
         with patch("deepin_computer_use.atspi.tree.HAVE_ATSPI", True), patch(
-            "deepin_computer_use.atspi.tree.Atspi"
+            "deepin_computer_use.atspi.tree.Atspi", create=True
         ) as mock_atspi, patch(
             "deepin_computer_use.atspi.tree._find_node_by_selector", return_value=pw
         ):
