@@ -9,6 +9,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from ..proc_identity import read_process_start_time
 from .client import WaylandConnection, unpack_string, unpack_uint_array
 from .input_state import _ACTIVITY_SOURCES
 from .toplevels import STATE_NAMES, _read_process_name
@@ -157,6 +158,7 @@ class WaylandSessionMonitor:
                     self._handles[hid] = {
                         "handle_id": hid,
                         "pid": None,
+                        "process_start_time": None,
                         "process_name": "",
                         "title": "",
                         "app_id": "",
@@ -172,6 +174,7 @@ class WaylandSessionMonitor:
                     if op == 0 and len(payload) >= 4:  # pid(uint)
                         (h["pid"],) = struct.unpack_from("<I", payload, 0)
                         h["process_name"] = _read_process_name(h["pid"])
+                        h["process_start_time"] = read_process_start_time(h["pid"])
                     elif op == 1:  # title(string)
                         h["title"], _ = unpack_string(payload, 0)
                     elif op == 2:  # app_id(string)
@@ -207,6 +210,7 @@ class WaylandSessionMonitor:
                     self._handles[hid] = {
                         "handle_id": hid,
                         "pid": None,
+                        "process_start_time": None,
                         "process_name": "",
                         "title": "",
                         "app_id": "",
@@ -348,6 +352,7 @@ class WaylandSessionMonitor:
                     "handle_id": h["handle_id"],
                     "identifier": h["identifier"],
                     "pid": h["pid"],
+                    "process_start_time": h.get("process_start_time") or read_process_start_time(h["pid"]),
                     "process_name": h.get("process_name") or _read_process_name(h["pid"]),
                     "app_id": h["app_id"],
                     "title": h["title"],

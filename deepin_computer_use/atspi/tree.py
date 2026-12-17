@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
+from ..proc_identity import is_password_role
+
 try:
     import gi
     gi.require_version("Atspi", "2.0")
@@ -167,6 +169,19 @@ def _node_to_dict(
             }
     except Exception:
         pass
+
+    if is_password_role(role, accessible):
+        return {
+            "id": node_id,
+            "name": name,
+            "role": role,
+            "description": "",
+            "bounds": bounds,
+            "actions": [],
+            "states": [],
+            "is_password": True,
+            "children": [],
+        }
 
     # Get available actions
     actions: List[str] = []
@@ -362,6 +377,11 @@ def perform_accessibility_action(
 
     node = _find_node_by_selector(target_app, element_selector)
     if not node:
+        return False
+    try:
+        if is_password_role(node.get_role_name() or "", node):
+            return False
+    except Exception:
         return False
 
     try:

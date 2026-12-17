@@ -5,6 +5,6 @@ from importlib.metadata import PackageNotFoundError, version as _pkg_version
 try:
     __version__ = _pkg_version("deepin-computer-use")
 except PackageNotFoundError:
-    __version__ = "1.7.1"
+    __version__ = "1.8.0"
 
 __author__ = "penguy-up"

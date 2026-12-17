@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional
 from PIL import Image
 
 from ..config import wayland_env
+from ..proc_identity import read_process_start_time
 from ..windowing.launcher import (
     _iter_desktop_files,
     _launch_via_am,
@@ -62,6 +63,7 @@ class AppRecord:
     desktop_id: Optional[str] = None
     am_info: Optional[Dict[str, Any]] = None
     attributes: Dict[str, List[str]] = field(default_factory=dict)
+    pid_start_time: Optional[int] = None
 
 
 def _icon_search_roots() -> List[Path]:
@@ -454,6 +456,7 @@ def _build_app_record(
     matched_entry: Optional[DesktopCatalogEntry] = None,
 ) -> AppRecord:
     pid = row.get("pid") if isinstance(row.get("pid"), int) else None
+    pid_start_time = read_process_start_time(pid) if pid else None
     exec_path = _read_proc_exe(pid) if pid else None
     cat = matched_entry or _match_catalog(catalog, row.get("bundleId") or row.get("id"), row.get("id"), exec_path)
     if not exec_path and cat and cat.exec_path:
@@ -490,6 +493,7 @@ def _build_app_record(
         desktop_id=desktop_id,
         am_info=cat.am_info if cat else None,
         attributes=attrs,
+        pid_start_time=pid_start_time,
     )
 
 
@@ -546,6 +550,8 @@ def launch_app_record(record: AppRecord) -> Dict[str, Any]:
             close_fds=True,
         )
         new_pid = proc.pid
+        record.pid = new_pid
+        record.pid_start_time = read_process_start_time(new_pid)
         launched = True
 
     # Poll briefly for a window or running process to appear
@@ -556,6 +562,7 @@ def launch_app_record(record: AppRecord) -> Dict[str, Any]:
             if new_pid and w.get("pid") == new_pid:
                 record.running = True
                 record.pid = new_pid
+                record.pid_start_time = w.get("process_start_time") or read_process_start_time(new_pid)
                 break
             aid = (w.get("app_id") or "").lower()
             pname = (w.get("process_name") or "").lower()
@@ -563,6 +570,7 @@ def launch_app_record(record: AppRecord) -> Dict[str, Any]:
                 record.running = True
                 if isinstance(w.get("pid"), int):
                     record.pid = w["pid"]
+                    record.pid_start_time = w.get("process_start_time") or read_process_start_time(w["pid"])
                 break
         if record.running:
             break

@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 
 from PIL import Image, ImageDraw, ImageFont
 
+from ..proc_identity import is_password_role
 from .ocr import extract_text_boxes, is_ocr_available
 
 INTERACTIVE_ROLES = frozenset({
@@ -16,7 +17,6 @@ INTERACTIVE_ROLES = frozenset({
     "radio button",
     "text",
     "entry",
-    "password text",
     "link",
     "page tab",
     "combo box",
@@ -61,6 +61,8 @@ def _flatten_atspi_nodes(node: Dict[str, Any], out: List[Dict[str, Any]]) -> Non
     if not isinstance(node, dict):
         return
     role = (node.get("role") or "").lower()
+    if node.get("is_password") or is_password_role(role):
+        return
     actions = node.get("actions") or []
     bounds = node.get("bounds")
     if bounds and bounds.get("width", 0) > 2 and bounds.get("height", 0) > 2:

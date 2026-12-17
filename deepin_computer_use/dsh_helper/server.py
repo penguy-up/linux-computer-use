@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from ..config import wayland_env
 from ..input.keyboard import send_key_event
 from ..input.pointer import mouse_down, mouse_up
+from ..proc_identity import matches_process_identity, read_process_start_time
 from ..screenshot import capture_screenshot_raw
 from ..wayland.capture import capture_output_image, capture_window_image, is_window_copy_capture_safe
 from ..wayland.outputs import get_displays
@@ -44,6 +45,18 @@ from .input_ops import (
     do_type_text,
     to_global_coords,
 )
+
+_INPUT_METHODS = frozenset({
+    "mouseMove",
+    "click",
+    "toggleMouse",
+    "drag",
+    "scroll",
+    "typeText",
+    "paste",
+    "pressKey",
+    "sendKeyEvent",
+})
 
 _ALL_METHODS = [
     "getCapabilities",
@@ -230,6 +243,12 @@ class CuaHelperServer:
         targets = {x.lower() for x in (rec.app_id, rec.desktop_id, rec.bundle_id, rec.name) if x}
         for w in all_wins:
             if rec.pid and w.get("pid") == rec.pid:
+                if rec.pid_start_time is not None:
+                    w_st = w.get("process_start_time")
+                    if w_st is None:
+                        w_st = read_process_start_time(w.get("pid"))
+                    if w_st is not None and w_st != rec.pid_start_time:
+                        continue
                 matched.append(w)
                 continue
             aid = (w.get("app_id") or "").lower()
@@ -276,6 +295,7 @@ class CuaHelperServer:
                 w,
                 app_name=rec.name,
                 cached_pixel_size=self._window_pixel_sizes.get(wid),
+                pid_start_time=rec.pid_start_time,
             )
             states = w.get("states") or []
             minimized = bool(w.get("minimized")) or ("minimized" in states)
@@ -346,6 +366,11 @@ class CuaHelperServer:
         return None
 
     def _resolve_window(self, rec: AppRecord, window_id: str) -> Tuple[Dict[str, Any], Dict[str, float]]:
+        if rec.pid and rec.pid_start_time is not None and not matches_process_identity(rec.pid, rec.pid_start_time):
+            raise HelperError(
+                "WINDOW_CHANGED",
+                f"Process {rec.pid} exited or PID was reused; re-acquire app handle",
+            )
         raw_wins = self._match_app_windows(rec)
         for wid, w in self._assign_stable_window_ids(raw_wins):
             if wid == window_id:
@@ -353,6 +378,7 @@ class CuaHelperServer:
                     w,
                     app_name=rec.name,
                     cached_pixel_size=self._window_pixel_sizes.get(wid),
+                    pid_start_time=rec.pid_start_time,
                 )
                 return w, bounds
         raise HelperError("WINDOW_NOT_FOUND", f"Window '{window_id}' not found for '{rec.name}'")
@@ -395,7 +421,7 @@ class CuaHelperServer:
         if method == "permissionStatus":
             screen_ok = bool(is_window_copy_capture_safe() or get_displays())
             return {
-                # dsh-cua/src/access.ts strictly validates 'darwin' | 'windows' in permissionStatus
+                # @deepseek-ai/dsh-cua@0.3.0-rc.4 (lib/index.js systemPermissions) still validates z.discriminatedUnion("platform", ["darwin", "windows"])
                 "platform": "windows",
                 "sessionLocked": False,
                 "captureAvailable": screen_ok,
@@ -524,7 +550,8 @@ class CuaHelperServer:
                 except Exception:
                     return None
 
-            return self._snapshots.read_state(
+            timings: Dict[str, float] = {}
+            res = self._snapshots.read_state(
                 app_handle=rec.app_handle,
                 pid=rec.pid,
                 app_id=rec.app_id,
@@ -542,7 +569,13 @@ class CuaHelperServer:
                 window_bounds=target_win_res["bounds"] if target_win_res else None,
                 window_minimized=not bool(target_win_res.get("isOnScreen", True)) if target_win_res else False,
                 capture_window_fn=_capture_for_ocr if target_raw_win is not None else None,
+                pid_start_time=rec.pid_start_time,
+                timings_out=timings,
             )
+            self._emit_diagnostic(req_id, "atspi", timings.get("atspi_ms", 0.0))
+            if "ocr_ms" in timings:
+                self._emit_diagnostic(req_id, "ocr", timings["ocr_ms"])
+            return res
 
         if method == "listActions":
             return self._snapshots.list_actions(
@@ -587,7 +620,6 @@ class CuaHelperServer:
             rec = self._get_app_record(str(params["appHandle"]))
             wid = str(params["windowId"])
             raw_win, bounds = self._resolve_window(rec, wid)
-            self._emit_diagnostic(req_id, "helper.capture.start", 0.0)
 
             img = None
             target_win = str(raw_win.get("title") or raw_win.get("app_id") or "")
@@ -639,7 +671,7 @@ class CuaHelperServer:
             pw, ph = img.size
             self._window_pixel_sizes[wid] = (pw, ph)
             self._last_screenshot_bounds[wid] = dict(bounds)
-            self._emit_diagnostic(req_id, "helper.capture.done", (time.monotonic() - t0) * 1000.0)
+            self._emit_diagnostic(req_id, "capture", (time.monotonic() - t0) * 1000.0)
             return {
                 "mimeType": "image/png",
                 "data": base64.b64encode(png_bytes).decode("ascii"),
@@ -870,12 +902,21 @@ class CuaHelperServer:
                 self._cancel_event.clear()
                 self._dispatch_event.clear()
 
+            t_req = time.monotonic()
             try:
                 result = self._handle_request(req_id, method, params, prepare_flag)
+                if method in _INPUT_METHODS:
+                    self._emit_diagnostic(req_id, "input", (time.monotonic() - t_req) * 1000.0)
                 self._emit({"id": req_id, "result": result})
             except HelperError as exc:
+                if method in _INPUT_METHODS:
+                    self._emit_diagnostic(req_id, "input", (time.monotonic() - t_req) * 1000.0, error_code=exc.code)
                 self._emit({"id": req_id, "error": {"code": exc.code, "message": exc.message}})
             except Exception as exc:
+                if method in _INPUT_METHODS:
+                    self._emit_diagnostic(
+                        req_id, "input", (time.monotonic() - t_req) * 1000.0, error_code="INTERNAL_ERROR"
+                    )
                 self._emit({"id": req_id, "error": {"code": "INTERNAL_ERROR", "message": str(exc)}})
             finally:
                 with self._state_lock:

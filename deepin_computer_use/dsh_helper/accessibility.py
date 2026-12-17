@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -18,6 +19,7 @@ except Exception:
     Atspi = None  # type: ignore[assignment]
     HAVE_ATSPI = False
 
+from ..proc_identity import is_password_role, matches_process_identity
 from ..wayland.outputs import get_desktop_geometry, get_displays
 from .errors import HelperError
 
@@ -59,7 +61,12 @@ def _safe_desktop_geometry() -> Dict[str, int]:
     return {"origin_x": 0, "origin_y": 0, "logical_width": 1920, "logical_height": 1080}
 
 
-def _find_atspi_app(pid: Optional[int], app_id: Optional[str], name: Optional[str]) -> Optional[Any]:
+def _find_atspi_app(
+    pid: Optional[int],
+    app_id: Optional[str],
+    name: Optional[str],
+    pid_start_time: Optional[int] = None,
+) -> Optional[Any]:
     if not HAVE_ATSPI:
         return None
     try:
@@ -73,7 +80,7 @@ def _find_atspi_app(pid: Optional[int], app_id: Optional[str], name: Optional[st
                 continue
             if pid:
                 try:
-                    if app.get_process_id() == pid:
+                    if app.get_process_id() == pid and matches_process_identity(pid, pid_start_time):
                         return app
                 except Exception:
                     pass
@@ -133,6 +140,7 @@ def resolve_window_bounds(
     win_info: Dict[str, Any],
     app_name: Optional[str] = None,
     cached_pixel_size: Optional[Tuple[int, int]] = None,
+    pid_start_time: Optional[int] = None,
 ) -> Dict[str, float]:
     """Resolve global logical window bounds {x, y, width, height}."""
     geom = _safe_desktop_geometry()
@@ -148,6 +156,7 @@ def resolve_window_bounds(
         win_info.get("pid") if isinstance(win_info.get("pid"), int) else None,
         win_info.get("app_id"),
         app_name,
+        pid_start_time=pid_start_time,
     )
     atspi_win = _find_atspi_window(atspi_app, win_info.get("title"))
     if atspi_win is not None:
@@ -204,6 +213,11 @@ def _element_actions(node: Any) -> List[str]:
 
 
 def _element_text_preview(node: Any) -> Optional[str]:
+    try:
+        if is_password_role(node.get_role_name(), node):
+            return None
+    except Exception:
+        pass
     try:
         txt = node.get_text_iface()
         if txt:
@@ -266,7 +280,10 @@ class SnapshotStore:
         window_bounds: Optional[Dict[str, float]] = None,
         window_minimized: bool = False,
         capture_window_fn: Optional[Callable[[], Any]] = None,
+        pid_start_time: Optional[int] = None,
+        timings_out: Optional[Dict[str, float]] = None,
     ) -> Dict[str, Any]:
+        t_atspi = time.monotonic()
         snap_id = f"snap-{uuid.uuid4().hex[:12]}"
         elements: Dict[str, Any] = {}
         lines: List[str] = []
@@ -275,7 +292,7 @@ class SnapshotStore:
         counter = [0]
         meaningful_atspi = [0]
 
-        atspi_app = _find_atspi_app(pid, app_id, app_name)
+        atspi_app = _find_atspi_app(pid, app_id, app_name, pid_start_time=pid_start_time)
         if atspi_app is None:
             unreadable = True
             lines.append(f"# Accessibility tree unavailable for {app_name} (AT-SPI app not registered)")
@@ -314,6 +331,11 @@ class SnapshotStore:
                     parts = [f'{"  " * depth}[{eid}] {role}']
                     if name:
                         parts.append(f'"{name}"')
+                    if is_password_role(role, node):
+                        parts.append("[redacted]")
+                        lines.append(" ".join(parts))
+                        meaningful_atspi[0] += 1
+                        return
                     preview = _element_text_preview(node)
                     if preview is not None:
                         parts.append(f'value="{preview}"')
@@ -362,6 +384,9 @@ class SnapshotStore:
 
                 visit(root, 0)
 
+        if timings_out is not None:
+            timings_out["atspi_ms"] = (time.monotonic() - t_atspi) * 1000.0
+
         if (
             ocr_fallback
             and not window_minimized
@@ -372,6 +397,7 @@ class SnapshotStore:
             and meaningful_atspi[0] < ocr_min_atspi_nodes
             and counter[0] < max_elements
         ):
+            t_ocr = time.monotonic()
             ocr_truncated = self._append_ocr_virtual_nodes(
                 elements=elements,
                 lines=lines,
@@ -381,6 +407,8 @@ class SnapshotStore:
                 details=details,
                 max_elements=max_elements,
             )
+            if timings_out is not None:
+                timings_out["ocr_ms"] = (time.monotonic() - t_ocr) * 1000.0
             if ocr_truncated:
                 truncated = True
             if any(isinstance(v, VirtualOcrNode) for v in elements.values()):
@@ -616,6 +644,15 @@ class SnapshotStore:
             raise HelperError(
                 "UNSUPPORTED_ACTION",
                 f"Element '{element_id}' is a virtual OCR element and does not expose AT-SPI Text",
+            )
+        try:
+            role_name = node.get_role_name()
+        except Exception:
+            role_name = None
+        if is_password_role(role_name, node):
+            raise HelperError(
+                "UNSUPPORTED_ACTION",
+                f"Element '{element_id}' is a password field; reading or selecting text is blocked",
             )
         try:
             txt_iface = node.get_text_iface()

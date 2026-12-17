@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/penguy-up/linux-computer-use/protocol/dsh-helper.v1.json",
+  "title": "Deepin Computer Use DSH Helper NDJSON Protocol v1",
+  "description": "Wire contract between @penguy-up/dsh-cua-linux (TypeScript) and deepin_computer_use.dsh_helper / future Rust dcu dsh-helper over stdio NDJSON.",
+  "x-dsh-compatibility": ">=0.3.0-rc.2 <0.4.0-0",
+  "x-dsh-verified-release": "0.3.0-rc.4",
+  "x-public-methods": [
+    "getCapabilities",
+    "listApps",
+    "findApps",
+    "getApp",
+    "launchApp",
+    "activate",
+    "show",
+    "listWindows",
+    "getState",
+    "listActions",
+    "getActionSchema",
+    "performAction",
+    "invoke",
+    "toggleMouse",
+    "mouseMove",
+    "click",
+    "setValue",
+    "selectText",
+    "typeText",
+    "paste",
+    "pressKey",
+    "sendKeyEvent",
+    "scroll",
+    "drag",
+    "screenshot"
+  ],
+  "x-native-only-methods": [
+    "permissionStatus",
+    "applicationIcons",
+    "requestPermission",
+    "openPermissionSettings",
+    "getHeldInputs",
+    "releaseHeldInputs"
+  ],
+  "$defs": {
+    "RequestFrame": {
+      "type": "object",
+      "description": "Client-to-helper JSONL request frame.",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "method": { "type": "string", "minLength": 1 },
+        "params": { "type": "object" },
+        "prepare": { "type": "boolean" }
+      },
+      "required": ["id", "method", "params"],
+      "additionalProperties": false
+    },
+    "ControlFrame": {
+      "type": "object",
+      "description": "Client-to-helper out-of-band control frame (cancel or prepare-dispatch).",
+      "properties": {
+        "type": { "type": "string", "enum": ["cancel", "dispatch"] },
+        "id": { "type": "string", "minLength": 1 }
+      },
+      "required": ["type", "id"],
+      "additionalProperties": false
+    },
+    "ResponseFrame": {
+      "type": "object",
+      "description": "Helper-to-client success reply frame.",
+      "properties": {
+        "id": { "type": "string" },
+        "result": {}
+      },
+      "required": ["id", "result"],
+      "additionalProperties": false
+    },
+    "ErrorObject": {
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "message": { "type": "string" }
+      },
+      "required": ["code", "message"],
+      "additionalProperties": false
+    },
+    "ErrorFrame": {
+      "type": "object",
+      "description": "Helper-to-client error reply frame.",
+      "properties": {
+        "id": { "type": "string" },
+        "error": { "$ref": "#/$defs/ErrorObject" }
+      },
+      "required": ["id", "error"],
+      "additionalProperties": false
+    },
+    "PointerGesture": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": { "kind": { "const": "move" } },
+          "required": ["kind"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "click" },
+            "count": { "type": "integer", "minimum": 1 },
+            "holdMs": { "type": "number", "minimum": 0 }
+          },
+          "required": ["kind", "count", "holdMs"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "drag" },
+            "toX": { "type": "number" },
+            "toY": { "type": "number" },
+            "durationMs": { "type": "number", "minimum": 0 }
+          },
+          "required": ["kind", "toX", "toY", "durationMs"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "PreparePointer": {
+      "type": "object",
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "gesture": { "$ref": "#/$defs/PointerGesture" }
+      },
+      "required": ["x", "y", "gesture"],
+      "additionalProperties": false
+    },
+    "PrepareFrame": {
+      "type": "object",
+      "description": "Helper-to-client pre-dispatch notification for cua/operation-prepare.",
+      "properties": {
+        "type": { "const": "prepare" },
+        "requestId": { "type": "string" },
+        "wait": { "type": "boolean" },
+        "pointer": { "$ref": "#/$defs/PreparePointer" }
+      },
+      "required": ["type", "requestId", "wait"],
+      "additionalProperties": false
+    },
+    "DiagnosticFrame": {
+      "type": "object",
+      "description": "Helper-to-client timing diagnostic frame (5-stage pipeline).",
+      "properties": {
+        "type": { "const": "diagnostic" },
+        "requestId": { "type": "string" },
+        "stage": {
+          "type": "string",
+          "enum": ["capture", "atspi", "ocr", "input", "settle", "request"]
+        },
+        "elapsedMs": { "type": "number", "minimum": 0 },
+        "errorCode": { "type": "string" }
+      },
+      "required": ["type", "requestId", "stage", "elapsedMs"],
+      "additionalProperties": false
+    }
+  }
+}
