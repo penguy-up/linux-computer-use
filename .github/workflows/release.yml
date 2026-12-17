@@ -112,4 +112,4 @@ jobs:
             echo "@penguy-up/dsh-cua-linux@${VER} is already published on npm; skipping."
             exit 0
           fi
-          npm publish "dist/penguy-up-dsh-cua-linux-${VER}.tgz" --access public --provenance
+          npm publish "./dist/penguy-up-dsh-cua-linux-${VER}.tgz" --access public --provenance
