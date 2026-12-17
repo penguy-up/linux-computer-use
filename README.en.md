@@ -128,6 +128,7 @@ uvx --from git+https://github.com/penguy-up/linux-computer-use.git deepin-comput
   - **Cursor Guard & Focus Guard**: `restore_cursor` and `restore_focus` snap the pointer and active window back immediately after transient actions.
   - **Headless Virtual Desktop & `bwrap` Sandbox**: `create_isolated_desktop` (`treeland`, `labwc`, `sway`, `weston`) and `launch_isolated_app(sandbox=True)` provide full `desktop_id` / `socket_path` isolation.
 - **🔒 HITL Safety Guard & Audit Replay**: `DCU_HITL_MODE` (`off` / `confirm` / `strict`), `DCU_AUDIT_LOG` JSONL logs, and `DCU_AUDIT_KEYFRAMES=1` HTML replay export.
+- **🔐 Security & Privacy Baseline (v1.8.0)**: Hard-masks AT-SPI `PASSWORD_TEXT` fields (redacted snapshots, skipped children, excluded from SoM, and blocked in `perform_accessibility_action`), enforces `(pid, /proc/<pid>/stat start_time)` process identity binding against PID reuse, and locks the DSH NDJSON contract with `protocol/dsh-helper.v1.json`.
 - **⌨️ Persistent Wayland Virtual Keyboard, Clipboard & Absolute Pointer**: Zero-fork `zwp_virtual_keyboard_manager_v1` (with `sendKeyEvent`) and `ext_data_control_manager_v1` clipboard backup/restore, paired with `/dev/uinput` absolute pointer across `x86_64`, `arm64`, and `loongarch64`.
 
 ---

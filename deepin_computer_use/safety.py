@@ -27,18 +27,15 @@ _DESTRUCTIVE_SHELL_RE = re.compile(
     re.IGNORECASE,
 )
 
-_HIGH_RISK_CLICK_KEYWORDS = (
+_HIGH_RISK_CLICK_CJK_KEYWORDS = (
     "支付",
     "付款",
     "确认支付",
     "删除",
     "永久删除",
     "注销",
-    "pay",
-    "purchase",
-    "checkout",
-    "delete",
 )
+_HIGH_RISK_CLICK_ASCII_RE = re.compile(r"\b(pay|purchase|checkout|delete)\b", re.IGNORECASE)
 
 _STRICT_ONLY_TOOLS = {
     "close_window",
@@ -193,9 +190,12 @@ def evaluate_action_risk(
     elif tool_name in ("click_text", "click_element"):
         query = str(args.get("query", ""))
         q_low = query.lower()
-        for kw in _HIGH_RISK_CLICK_KEYWORDS:
+        for kw in _HIGH_RISK_CLICK_CJK_KEYWORDS:
             if kw in q_low:
                 return _confirm_response(tool_name, f"High-risk UI target keyword '{kw}' in query '{query}'", args)
+        m = _HIGH_RISK_CLICK_ASCII_RE.search(query)
+        if m:
+            return _confirm_response(tool_name, f"High-risk UI target keyword '{m.group(1)}' in query '{query}'", args)
 
     if tool_name == "batch_actions":
         actions = args.get("actions") or []

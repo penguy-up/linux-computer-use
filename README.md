@@ -128,6 +128,7 @@ uvx --from git+https://github.com/penguy-up/linux-computer-use.git deepin-comput
   - **光标保护与焦点保护**：物理点击/拖拽支持 `restore_cursor` 瞬态复位；击键/输入支持 `restore_focus` 自动恢复原焦点窗口。
   - **Headless 虚拟桌面与 `bwrap` 沙箱**：提供 `create_isolated_desktop` / `launch_isolated_app(sandbox=True)`（支持 Treeland Headless、`labwc`、`sway`、`weston`），实现 `desktop_id` / `socket_path` 全链路隔离，彻底与宿主桌面绝缘。
 - **🔒 HITL 安全护栏与审计回放**：支持 `DCU_HITL_MODE`（`off` / `confirm` / `strict`）高危操作确认钩子（`needs_user_confirmation=true`），以及 `DCU_AUDIT_LOG` JSONL 日志与 `DCU_AUDIT_KEYFRAMES=1` 关键帧 HTML 回放报告。
+- **🔐 隐私与协议安全基线（v1.8.0）**：AT-SPI 密码框（`PASSWORD_TEXT`）硬屏蔽脱敏与子树跳过、SoM 排除与 `perform_accessibility_action` 拦截；基于 `(pid, /proc/<pid>/stat start_time)` 的进程指纹防复用绑定；以及 `protocol/dsh-helper.v1.json` 协议单一真源与五段耗时诊断打点。
 - **⌨️ 持久化 Wayland 虚拟键盘、原生剪贴板与绝对坐标指针**：纯 Python 持久化连接 `zwp_virtual_keyboard_manager_v1`（零 fork + 首键丢失预热 + 独立 `sendKeyEvent`）与 `ext_data_control_manager_v1`（毫秒级中文粘贴与剪贴板自动还原），配合 `/dev/uinput` 绝对坐标指针设备，支持 `x86_64` / `arm64` / `loongarch64` 多架构零编译分发。
 
 ---

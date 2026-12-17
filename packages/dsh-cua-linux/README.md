@@ -15,7 +15,7 @@ Native Linux (Deepin 25 / Treeland Wayland + AT-SPI2) Computer Use Agent (CUA) p
 
 - Linux Wayland desktop (Deepin 25 / Treeland recommended)
 - Python `>= 3.10` with `deepin-computer-use` (`Pillow`, `evdev`, `python3-gi`, `gir1.2-atspi-2.0`)
-- DeepSeek Harness (`@deepseek-ai/dsh` `>= 0.3.0-rc.2`, verified on `0.3.0-rc.3`)
+- DeepSeek Harness (`@deepseek-ai/dsh` `>= 0.3.0-rc.2`, verified on `0.3.0-rc.4`)
 
 ## Installation / 安装
 
