@@ -46,7 +46,7 @@ sudo apt install python3-gi gir1.2-atspi-2.0
 2. **一键安装 DSH 插件**（从 [GitHub Releases](https://github.com/penguy-up/linux-computer-use/releases) 获取预构建 `.tgz`）：
 
 ```bash
-dsh plugin add https://github.com/penguy-up/linux-computer-use/releases/download/v1.7.1/penguy-up-dsh-cua-linux-1.7.1.tgz
+dsh plugin add https://github.com/penguy-up/linux-computer-use/releases/latest/download/penguy-up-dsh-cua-linux.tgz
 ```
 
 3. **重启 DeepSeek Harness 服务/应用**后，即可在 **设置 → 插件 → 自动电脑操作** 中管理权限，并在对话中使用原生 `cua` / `cua_run_code`。详见 [packages/dsh-cua-linux/README.md](packages/dsh-cua-linux/README.md)。

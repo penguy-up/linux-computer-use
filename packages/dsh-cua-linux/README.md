@@ -32,7 +32,7 @@ sudo apt install python3-gi gir1.2-atspi-2.0
 2. Install the prebuilt plugin tarball via `dsh plugin add`:
 
 ```bash
-dsh plugin add https://github.com/penguy-up/linux-computer-use/releases/download/v1.7.1/penguy-up-dsh-cua-linux-1.7.1.tgz
+dsh plugin add https://github.com/penguy-up/linux-computer-use/releases/latest/download/penguy-up-dsh-cua-linux.tgz
 ```
 
 3. Restart your DeepSeek Harness service/app, then open **Settings → Plugins → Computer Use** to verify system status.

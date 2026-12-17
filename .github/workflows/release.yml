@@ -1,0 +1,98 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.7.1). Defaults to the checked-out ref."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Install Python test and build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . pytest numpy setuptools wheel
+
+      - name: Check shell scripts and run unit tests
+        run: |
+          bash -n scripts/run_server.sh scripts/setup_permissions.sh scripts/dsh_cua_helper.sh
+          pytest -v
+
+      - name: Verify version consistency
+        id: version
+        run: |
+          PYPROJECT_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          PKG_VER=$(node -p "require('./packages/dsh-cua-linux/package.json').version")
+          INIT_VER=$(python3 -c 'import re; txt = open("deepin_computer_use/__init__.py").read(); m = re.search(r"__version__\s*=\s*\"([^\"]+)\"", txt); print(m.group(1) if m else "")')
+          echo "pyproject=$PYPROJECT_VER package.json=$PKG_VER __init__=$INIT_VER"
+          test "$PYPROJECT_VER" = "$PKG_VER"
+          test "$PYPROJECT_VER" = "$INIT_VER"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG_NAME="${{ github.ref_name }}"
+            TAG_VER="${TAG_NAME#v}"
+            echo "tag=$TAG_NAME (ver=$TAG_VER)"
+            test "$TAG_VER" = "$PYPROJECT_VER"
+          else
+            TAG_NAME="${{ inputs.tag }}"
+            if [ -z "$TAG_NAME" ]; then
+              TAG_NAME="v${PYPROJECT_VER}"
+            fi
+          fi
+          echo "ver=${PYPROJECT_VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and pack @penguy-up/dsh-cua-linux
+        run: |
+          mkdir -p dist /tmp/dsh-build-deps
+          npm install --prefix /tmp/dsh-build-deps --no-save --ignore-scripts --no-audit --no-fund \
+            typescript @types/node @deepseek-ai/dsh@latest
+          ln -s /tmp/dsh-build-deps/node_modules packages/dsh-cua-linux/node_modules
+          (
+            cd packages/dsh-cua-linux
+            npm run build
+            npm pack --pack-destination ../../dist
+          )
+          rm -f packages/dsh-cua-linux/node_modules
+          VER="${{ steps.version.outputs.ver }}"
+          cp "dist/penguy-up-dsh-cua-linux-${VER}.tgz" "dist/penguy-up-dsh-cua-linux.tgz"
+          tar -tzf "dist/penguy-up-dsh-cua-linux.tgz" | grep -q "^package/lib/index\.js$"
+          tar -tzf "dist/penguy-up-dsh-cua-linux.tgz" | grep -q "^package/cordis\.patch\.yml$"
+          tar -tzf "dist/penguy-up-dsh-cua-linux.tgz" | grep -q "^package/package\.json$"
+
+      - name: Build Python wheel
+        run: |
+          pip wheel --no-deps --no-build-isolation -w dist .
+          ls -lh dist/
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes
+          fi
