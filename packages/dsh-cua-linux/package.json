@@ -1,6 +1,6 @@
 {
   "name": "@penguy-up/dsh-cua-linux",
-  "description": "Linux Treeland Wayland + AT-SPI2 Computer Use provider for DeepSeek Harness",
+  "description": "Linux（Deepin 25 / Treeland Wayland）原生 Computer Use 插件：支持后台无打扰单窗截屏、AT-SPI2 + RapidOCR 混合无障碍树操控与防撞车安全输入。",
   "version": "1.7.1",
   "repository": {
     "type": "git",
