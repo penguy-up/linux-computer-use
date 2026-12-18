@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import re
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -12,6 +13,7 @@ from PIL import Image
 
 from deepin_computer_use.dsh_helper.accessibility import SnapshotStore
 from deepin_computer_use.dsh_helper.apps import (
+    AppRecord,
     DesktopCatalogEntry,
     find_apps,
     format_get_app_result,
@@ -164,6 +166,81 @@ class TestAccessibilitySnapshots:
             assert exc_stale.value.code == "STALE_SNAPSHOT"
             assert isinstance(s2["tree"], str)
 
+    def test_read_state_rebases_frame_relative_extents(self):
+        # Qt under Wayland reports the window root at frame-relative (0, 24);
+        # tree bounds and element centers must rebase onto trusted window origin.
+        root, btn, txt_node, _txt_iface = self._make_fake_tree()
+
+        def _attach_extents(node, x, y, width, height):
+            comp = MagicMock()
+            comp.get_extents.return_value = SimpleNamespace(x=x, y=y, width=width, height=height)
+            node.get_component_iface.return_value = comp
+
+        _attach_extents(root, 0, 24, 900, 400)
+        _attach_extents(btn, 50, 124, 100, 50)
+        _attach_extents(txt_node, 60, 200, 80, 30)
+
+        store = SnapshotStore()
+        window_bounds = {"x": 403.0, "y": 335.0, "width": 900.0, "height": 400.0}
+        fake_atspi = SimpleNamespace(CoordType=SimpleNamespace(SCREEN=0))
+        with patch("deepin_computer_use.dsh_helper.accessibility.Atspi", fake_atspi), patch(
+            "deepin_computer_use.dsh_helper.accessibility._find_atspi_app", return_value=root
+        ), patch("deepin_computer_use.dsh_helper.accessibility._find_atspi_window", return_value=root):
+            res = store.read_state(
+                "h9",
+                123,
+                "demo",
+                "Demo",
+                [],
+                window_id="w1",
+                window_title="Main Window",
+                window_bounds=window_bounds,
+                details=True,
+            )
+            # rebase = (403 - 0, 335 - 24) = (403, 311)
+            assert "bounds=(403,335,900x400)" in res["tree"]
+            assert "bounds=(453,435,100x50)" in res["tree"]
+            assert store.get_element_center("h9", res["snapshotId"], "e2", window_bounds=window_bounds) == (503.0, 460.0)
+
+    def test_get_element_center_recomputes_rebase_on_coordinate_mode_flip(self):
+        # Mode flip 1: global during getState -> frame-relative during click
+        root, btn, _txt_node, _txt_iface = self._make_fake_tree()
+
+        def _set_extents(node, x, y, width, height):
+            comp = MagicMock()
+            comp.get_extents.return_value = SimpleNamespace(x=x, y=y, width=width, height=height)
+            node.get_component_iface.return_value = comp
+
+        _set_extents(root, 403, 335, 900, 400)
+        _set_extents(btn, 453, 435, 100, 50)
+        window_bounds = {"x": 403.0, "y": 335.0, "width": 900.0, "height": 400.0}
+        fake_atspi = SimpleNamespace(CoordType=SimpleNamespace(SCREEN=0))
+        store = SnapshotStore()
+
+        with patch("deepin_computer_use.dsh_helper.accessibility.Atspi", fake_atspi), patch(
+            "deepin_computer_use.dsh_helper.accessibility._find_atspi_app", return_value=root
+        ), patch("deepin_computer_use.dsh_helper.accessibility._find_atspi_window", return_value=root):
+            res = store.read_state(
+                "h10", 123, "demo", "Demo", [], window_id="w1", window_title="Main Window", window_bounds=window_bounds
+            )
+            _set_extents(root, 0, 24, 900, 400)
+            _set_extents(btn, 50, 124, 100, 50)
+            assert store.get_element_center("h10", res["snapshotId"], "e2", window_bounds=window_bounds) == (503.0, 460.0)
+
+        # Mode flip 2: frame-relative during getState -> global during click (no double offset)
+        root2, btn2, _txt2, _ti2 = self._make_fake_tree()
+        _set_extents(root2, 0, 24, 900, 400)
+        _set_extents(btn2, 50, 124, 100, 50)
+        with patch("deepin_computer_use.dsh_helper.accessibility.Atspi", fake_atspi), patch(
+            "deepin_computer_use.dsh_helper.accessibility._find_atspi_app", return_value=root2
+        ), patch("deepin_computer_use.dsh_helper.accessibility._find_atspi_window", return_value=root2):
+            res2 = store.read_state(
+                "h11", 123, "demo", "Demo", [], window_id="w1", window_title="Main Window", window_bounds=window_bounds
+            )
+            _set_extents(root2, 403, 335, 900, 400)
+            _set_extents(btn2, 453, 435, 100, 50)
+            assert store.get_element_center("h11", res2["snapshotId"], "e2", window_bounds=window_bounds) == (503.0, 460.0)
+
 
 class TestHeldInputTracker:
     def test_reverse_order_release(self):
@@ -279,7 +356,9 @@ class TestServerProtocol:
             "deepin_computer_use.dsh_helper.apps._running_apps", return_value=[]
         ), patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[fake_win]), patch(
             "deepin_computer_use.dsh_helper.server.resolve_window_bounds", side_effect=lambda *a, **k: dict(bounds)
-        ), patch("deepin_computer_use.dsh_helper.server.capture_window_image", return_value=(fake_img, {})):
+        ), patch("deepin_computer_use.dsh_helper.server.capture_window_image", return_value=(fake_img, {})), patch(
+            "deepin_computer_use.dsh_helper.server.get_active_window", return_value=("calc-app", "Calc")
+        ):
             app_handle = srv._handle_request("a1", "getApp", {"selector": str(exe)}, False)["appHandle"]
             wid = srv._handle_request("w1", "listWindows", {"appHandle": app_handle}, False)[0]["windowId"]
             srv._handle_request("s1", "screenshot", {"appHandle": app_handle, "windowId": wid}, False)
@@ -399,7 +478,7 @@ class TestInputGapAndOcrFallback:
         ):
             wid2 = srv_wait._handle_request("w2", "listWindows", {"appHandle": app_h2}, False)[0]["windowId"]
             res = srv_wait._handle_request("c2", "click", {"appHandle": app_h2, "windowId": wid2, "x": 10, "y": 10}, False)
-            assert res == {"dispatched": True}
+            assert res == {"dispatched": True, "foregroundChanged": False}
             assert mon.mark_agent_input.call_count >= 2
 
         # 3. wait timeout -> USER_ACTIVE
@@ -444,7 +523,7 @@ class TestInputGapAndOcrFallback:
             "deepin_computer_use.dsh_helper.server.capture_window_image", return_value=(hidpi_img, {})
         ), patch("deepin_computer_use.vision.ocr.is_ocr_available", return_value=(True, "ok")), patch(
             "deepin_computer_use.vision.ocr.extract_text_boxes", return_value=ocr_boxes
-        ):
+        ), patch("deepin_computer_use.dsh_helper.server.get_active_window", return_value=("electron-app", "Gap")):
             wid = srv._handle_request("w1", "listWindows", {"appHandle": app_handle}, False)[0]["windowId"]
             st = srv._handle_request("g1", "getState", {"appHandle": app_handle, "windowId": wid, "details": True}, False)
             assert 'ocr text "Sign In"' in st["tree"]
@@ -504,3 +583,503 @@ class TestInputGapAndOcrFallback:
         ):
             st_trunc = srv._handle_request("g5", "getState", {"appHandle": app_handle, "windowId": wid, "maxElements": 2}, False)
             assert st_trunc["truncated"] is True
+
+
+class TestWindowBoundsTrustCache:
+    """Frame-relative AT-SPI bounds fall back to trusted cached bounds (v1.8.2)."""
+
+    GOOD = {"x": 403.0, "y": 335.0, "width": 900.0, "height": 400.0}
+    SUSPECT = {"x": 0.0, "y": 24.0, "width": 900.0, "height": 400.0}
+    SUSPECT_RESIZED = {"x": 0.0, "y": 24.0, "width": 1000.0, "height": 500.0}
+
+    def _setup_app(self, tmp_path, srv, exe_name):
+        exe = tmp_path / exe_name
+        exe.write_text("#!/bin/sh\necho hi\n")
+        exe.chmod(0o755)
+        fake_win = {"id": 1, "handle_id": 70, "identifier": 912, "pid": 4321, "app_id": exe_name, "title": "Trust", "states": []}
+        with patch("deepin_computer_use.dsh_helper.apps._build_desktop_catalog", return_value=[]), patch(
+            "deepin_computer_use.dsh_helper.apps._running_apps", return_value=[]
+        ):
+            app_handle = srv._handle_request("a1", "getApp", {"selector": str(exe)}, False)["appHandle"]
+        return app_handle, fake_win
+
+    def _list_windows(self, srv, app_handle, fake_win, bounds):
+        with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[fake_win]), patch(
+            "deepin_computer_use.dsh_helper.server.resolve_window_bounds", side_effect=lambda *a, **k: dict(bounds)
+        ):
+            return srv._handle_request("w", "listWindows", {"appHandle": app_handle}, False)
+
+    def test_suspect_bounds_fall_back_to_cached(self, tmp_path):
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        app_handle, fake_win = self._setup_app(tmp_path, srv, "cache-app")
+        wins = self._list_windows(srv, app_handle, fake_win, self.GOOD)
+        assert wins[0]["bounds"] == self.GOOD
+        assert wins[0]["boundsSource"] == "atspi"
+        wins2 = self._list_windows(srv, app_handle, fake_win, self.SUSPECT)
+        assert wins2[0]["bounds"] == self.GOOD
+        assert wins2[0]["boundsSource"] == "cached"
+
+    def test_suspect_bounds_with_size_change_are_reported(self, tmp_path):
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        app_handle, fake_win = self._setup_app(tmp_path, srv, "resize-app")
+        wins = self._list_windows(srv, app_handle, fake_win, self.GOOD)
+        assert wins[0]["boundsSource"] == "atspi"
+        wins2 = self._list_windows(srv, app_handle, fake_win, self.SUSPECT_RESIZED)
+        assert wins2[0]["bounds"] == self.SUSPECT_RESIZED
+        assert wins2[0]["boundsSource"] == "atspi-suspect"
+
+    def test_origin_bounds_are_not_suspect(self, tmp_path):
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        app_handle, fake_win = self._setup_app(tmp_path, srv, "origin-app")
+        origin = {"x": 0.0, "y": 0.0, "width": 300.0, "height": 200.0}
+        wins = self._list_windows(srv, app_handle, fake_win, origin)
+        assert wins[0]["bounds"] == origin
+        assert wins[0]["boundsSource"] == "atspi"
+
+    def test_suspect_bounds_block_click_without_cache(self, tmp_path):
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        app_handle, fake_win = self._setup_app(tmp_path, srv, "nocache-app")
+        with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[fake_win]), patch(
+            "deepin_computer_use.dsh_helper.server.resolve_window_bounds", side_effect=lambda *a, **k: dict(self.SUSPECT)
+        ), patch("deepin_computer_use.dsh_helper.server.get_displays", return_value=[]):
+            wins = srv._handle_request("w", "listWindows", {"appHandle": app_handle}, False)
+            assert wins[0]["boundsSource"] == "atspi-suspect"
+            wid = wins[0]["windowId"]
+            with patch("deepin_computer_use.dsh_helper.server.do_click", return_value={"dispatched": True}) as mock_click, pytest.raises(
+                HelperError
+            ) as exc:
+                srv._handle_request("c1", "click", {"appHandle": app_handle, "windowId": wid, "x": 10, "y": 20}, False)
+        assert exc.value.code == "WINDOW_CHANGED"
+        mock_click.assert_not_called()
+
+    def test_maximized_top_dock_bounds_are_trusted(self, tmp_path):
+        # A maximized window under a top dock legitimately sits at (0, ~48), inside the
+        # frame-relative y range; it must stay trusted instead of blocking all clicks.
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        app_handle, fake_win = self._setup_app(tmp_path, srv, "max-app")
+        fake_win["states"] = ["maximized"]
+        maximized_bounds = {"x": 0.0, "y": 48.0, "width": 1707.0, "height": 1022.0}
+        with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[fake_win]), patch(
+            "deepin_computer_use.dsh_helper.server.resolve_window_bounds", side_effect=lambda *a, **k: dict(maximized_bounds)
+        ), patch("deepin_computer_use.dsh_helper.server.get_active_window", return_value=("max-app", "Max")):
+            wins = srv._handle_request("w", "listWindows", {"appHandle": app_handle}, False)
+            assert wins[0]["bounds"] == maximized_bounds
+            assert wins[0]["boundsSource"] == "atspi"
+            wid = wins[0]["windowId"]
+            with patch("deepin_computer_use.dsh_helper.server.do_click", return_value={"dispatched": True}) as mock_click:
+                res = srv._handle_request("c1", "click", {"appHandle": app_handle, "windowId": wid, "x": 10, "y": 20}, False)
+        assert res["foregroundChanged"] is False
+        mock_click.assert_called_once()
+        assert mock_click.call_args.args[:2] == (10, 68)
+
+    def test_fallback_bounds_source_not_atspi_and_does_not_poison_cache(self, tmp_path):
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        app_handle, fake_win = self._setup_app(tmp_path, srv, "fallback-app")
+        geom = {"origin_x": 0, "origin_y": 0, "logical_width": 1920, "logical_height": 1080}
+
+        # 1. No AT-SPI -> desktop fallback is not labeled "atspi" and does not poison cache
+        with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[fake_win]), patch(
+            "deepin_computer_use.dsh_helper.accessibility._safe_desktop_geometry", return_value=geom
+        ), patch("deepin_computer_use.dsh_helper.accessibility.get_displays", return_value=[]), patch(
+            "deepin_computer_use.dsh_helper.accessibility._find_atspi_app", return_value=None
+        ):
+            wins = srv._handle_request("w1", "listWindows", {"appHandle": app_handle}, False)
+            assert wins[0]["boundsSource"] == "desktop"
+            wid = wins[0]["windowId"]
+            assert srv._window_good_bounds == {}
+
+        # 2. Good AT-SPI bounds are cached; later transient AT-SPI loss keeps cached bounds
+        fake_atspi = SimpleNamespace(CoordType=SimpleNamespace(SCREEN=0))
+        comp = MagicMock()
+        comp.get_extents.return_value = SimpleNamespace(x=403, y=335, width=900, height=400)
+        atspi_win = MagicMock()
+        atspi_win.get_component_iface.return_value = comp
+        with patch("deepin_computer_use.dsh_helper.accessibility.Atspi", fake_atspi), patch(
+            "deepin_computer_use.dsh_helper.server.list_windows", return_value=[fake_win]
+        ), patch("deepin_computer_use.dsh_helper.accessibility._safe_desktop_geometry", return_value=geom), patch(
+            "deepin_computer_use.dsh_helper.accessibility.get_displays", return_value=[]
+        ), patch("deepin_computer_use.dsh_helper.accessibility._find_atspi_app", return_value=atspi_win), patch(
+            "deepin_computer_use.dsh_helper.accessibility._find_atspi_window", return_value=atspi_win
+        ):
+            wins_good = srv._handle_request("w2", "listWindows", {"appHandle": app_handle}, False)
+            assert wins_good[0]["bounds"] == self.GOOD
+            assert wins_good[0]["boundsSource"] == "atspi"
+
+        with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[fake_win]), patch(
+            "deepin_computer_use.dsh_helper.accessibility._safe_desktop_geometry", return_value=geom
+        ), patch("deepin_computer_use.dsh_helper.accessibility.get_displays", return_value=[]), patch(
+            "deepin_computer_use.dsh_helper.accessibility._find_atspi_app", return_value=None
+        ):
+            wins_cached = srv._handle_request("w3", "listWindows", {"appHandle": app_handle}, False)
+            assert wins_cached[0]["bounds"] == self.GOOD
+            assert wins_cached[0]["boundsSource"] == "cached"
+
+            # 3. With pixel-size changed and no AT-SPI, stale cache is evicted -> "pixel-size"
+            srv._window_pixel_sizes[wid] = (1000, 500)
+            wins_px = srv._handle_request("w4", "listWindows", {"appHandle": app_handle}, False)
+            assert wins_px[0]["boundsSource"] == "pixel-size"
+            assert wins_px[0]["bounds"]["width"] == 1000.0
+
+    def test_suspect_resize_evicts_stale_good_bounds(self, tmp_path):
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        app_handle, fake_win = self._setup_app(tmp_path, srv, "evict-app")
+        self._list_windows(srv, app_handle, fake_win, self.GOOD)
+        wins_resized = self._list_windows(srv, app_handle, fake_win, self.SUSPECT_RESIZED)
+        assert wins_resized[0]["boundsSource"] == "atspi-suspect"
+        # Returning to original size while still suspect must NOT resurrect stale pre-resize cache
+        wins_back = self._list_windows(srv, app_handle, fake_win, self.SUSPECT)
+        assert wins_back[0]["boundsSource"] == "atspi-suspect"
+
+    def test_left_half_tiled_and_fullscreen_bounds_are_trusted(self, tmp_path):
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        app_handle, fake_win = self._setup_app(tmp_path, srv, "tile-app")
+        displays = [{"x": 0, "y": 0, "logical_width": 1920, "logical_height": 1080}]
+        tiled = {"x": 0.0, "y": 40.0, "width": 960.0, "height": 1040.0}
+        with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[fake_win]), patch(
+            "deepin_computer_use.dsh_helper.server.resolve_window_bounds", return_value=tiled
+        ), patch("deepin_computer_use.dsh_helper.server.get_displays", return_value=displays):
+            wins_tiled = srv._handle_request("w1", "listWindows", {"appHandle": app_handle}, False)
+            assert wins_tiled[0]["boundsSource"] == "atspi"
+
+        fake_win_fs = {**fake_win, "identifier": 999, "states": ["fullscreen"]}
+        fs_bounds = {"x": 0.0, "y": 24.0, "width": 1920.0, "height": 1080.0}
+        with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[fake_win_fs]), patch(
+            "deepin_computer_use.dsh_helper.server.resolve_window_bounds", return_value=fs_bounds
+        ), patch("deepin_computer_use.dsh_helper.server.get_displays", return_value=[]):
+            wins_fs = srv._handle_request("w2", "listWindows", {"appHandle": app_handle}, False)
+            assert wins_fs[0]["boundsSource"] == "atspi"
+
+    def test_screenshot_fallback_rejects_suspect_bounds_but_direct_capture_succeeds(self, tmp_path):
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        app_handle, fake_win = self._setup_app(tmp_path, srv, "shot-suspect")
+        fake_img = Image.new("RGBA", (900, 400), (1, 2, 3, 255))
+        with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[fake_win]), patch(
+            "deepin_computer_use.dsh_helper.server.resolve_window_bounds", side_effect=lambda *a, **k: dict(self.SUSPECT)
+        ), patch("deepin_computer_use.dsh_helper.server.get_displays", return_value=[]):
+            wid = srv._handle_request("w1", "listWindows", {"appHandle": app_handle}, False)[0]["windowId"]
+            with patch("deepin_computer_use.dsh_helper.server.capture_window_image", return_value=(fake_img, {})):
+                ok = srv._handle_request("s1", "screenshot", {"appHandle": app_handle, "windowId": wid}, False)
+                assert ok["pixelWidth"] == 900
+            with patch(
+                "deepin_computer_use.dsh_helper.server.capture_window_image", side_effect=RuntimeError("no window capture")
+            ), patch("deepin_computer_use.dsh_helper.server.capture_output_image") as mock_out, pytest.raises(HelperError) as exc:
+                srv._handle_request("s2", "screenshot", {"appHandle": app_handle, "windowId": wid}, False)
+            assert exc.value.code == "WINDOW_CHANGED"
+            mock_out.assert_not_called()
+
+    def test_element_id_click_without_window_id_validates_snapshot_window(self, tmp_path):
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        app_handle, fake_win = self._setup_app(tmp_path, srv, "elem-app")
+        fake_atspi = SimpleNamespace(CoordType=SimpleNamespace(SCREEN=0))
+
+        def _make_atspi_pair(rx, ry, bx, by):
+            root = MagicMock()
+            root.get_role_name.return_value = "frame"
+            root.get_name.return_value = "Trust"
+            root.get_text_iface.return_value = None
+            root.get_value_iface.return_value = None
+            root.get_editable_text_iface.return_value = None
+            root.get_action_iface.return_value = None
+            root.get_state_set.return_value = None
+            rcomp = MagicMock()
+            rcomp.get_extents.return_value = SimpleNamespace(x=rx, y=ry, width=900, height=400)
+            root.get_component_iface.return_value = rcomp
+
+            btn = MagicMock()
+            btn.get_role_name.return_value = "push button"
+            btn.get_name.return_value = "OK"
+            btn.get_child_count.return_value = 0
+            btn.get_text_iface.return_value = None
+            btn.get_value_iface.return_value = None
+            btn.get_editable_text_iface.return_value = None
+            btn.get_action_iface.return_value = None
+            btn.get_state_set.return_value = None
+            bcomp = MagicMock()
+            bcomp.get_extents.return_value = SimpleNamespace(x=bx, y=by, width=100, height=50)
+            btn.get_component_iface.return_value = bcomp
+
+            root.get_child_count.return_value = 1
+            root.get_child_at_index.side_effect = lambda idx: btn if idx == 0 else None
+            return root
+
+        # 1. Suspect bounds block elementId click even when windowId is omitted
+        root_sus = _make_atspi_pair(0, 24, 50, 124)
+        with patch("deepin_computer_use.dsh_helper.accessibility.Atspi", fake_atspi), patch(
+            "deepin_computer_use.dsh_helper.server.list_windows", return_value=[fake_win]
+        ), patch("deepin_computer_use.dsh_helper.server.resolve_window_bounds", return_value=dict(self.SUSPECT)), patch(
+            "deepin_computer_use.dsh_helper.server.get_displays", return_value=[]
+        ), patch("deepin_computer_use.dsh_helper.accessibility._find_atspi_app", return_value=root_sus), patch(
+            "deepin_computer_use.dsh_helper.accessibility._find_atspi_window", return_value=root_sus
+        ):
+            wid = srv._handle_request("w1", "listWindows", {"appHandle": app_handle}, False)[0]["windowId"]
+            st = srv._handle_request("g1", "getState", {"appHandle": app_handle, "windowId": wid}, False)
+            with patch("deepin_computer_use.dsh_helper.server.do_click") as mock_click, pytest.raises(HelperError) as exc:
+                srv._handle_request(
+                    "c1", "click", {"appHandle": app_handle, "snapshotId": st["snapshotId"], "elementId": "e2"}, False
+                )
+            assert exc.value.code == "WINDOW_CHANGED"
+            mock_click.assert_not_called()
+
+        # 2. When window moves from (403,335) to (503,435), elementId click without windowId uses live win_bounds
+        root_mv = _make_atspi_pair(0, 24, 50, 124)
+        moved_bounds = {"x": 503.0, "y": 435.0, "width": 900.0, "height": 400.0}
+        with patch("deepin_computer_use.dsh_helper.accessibility.Atspi", fake_atspi), patch(
+            "deepin_computer_use.dsh_helper.server.list_windows", return_value=[fake_win]
+        ), patch("deepin_computer_use.dsh_helper.server.resolve_window_bounds", side_effect=[dict(self.GOOD), moved_bounds]), patch(
+            "deepin_computer_use.dsh_helper.accessibility._find_atspi_app", return_value=root_mv
+        ), patch("deepin_computer_use.dsh_helper.accessibility._find_atspi_window", return_value=root_mv), patch(
+            "deepin_computer_use.dsh_helper.server.get_active_window", return_value=("elem-app", "Trust")
+        ), patch("deepin_computer_use.dsh_helper.server.do_click", return_value={"dispatched": True}) as mock_click:
+            st2 = srv._handle_request("g2", "getState", {"appHandle": app_handle, "windowId": wid}, False)
+            srv._handle_request(
+                "c2", "click", {"appHandle": app_handle, "snapshotId": st2["snapshotId"], "elementId": "e2"}, False
+            )
+            assert mock_click.call_args.args[:2] == (603, 560)
+
+
+class TestOcrVirtualNodes:
+    def test_title_bar_boxes_skipped_and_y_mapping_fixed(self):
+        store = SnapshotStore()
+        elements: dict = {}
+        lines: list = []
+        counter = [0]
+        bounds = {"x": 100.0, "y": 50.0, "width": 400.0, "height": 300.0}
+        # 800x672 physical -> logical 400x336: 36 logical px of SSD title bar on top
+        img = Image.new("RGBA", (800, 672), (255, 255, 255, 255))
+        boxes = [
+            {"text": "Close", "confidence": 0.9, "x": 700, "y": 10, "width": 60, "height": 28},
+            {"text": "Hello", "confidence": 0.9, "x": 100, "y": 200, "width": 120, "height": 40},
+        ]
+
+        with patch("deepin_computer_use.vision.ocr.is_ocr_available", return_value=(True, "ok")), patch(
+            "deepin_computer_use.vision.ocr.extract_text_boxes", return_value=boxes
+        ):
+            truncated = store._append_ocr_virtual_nodes(
+                elements=elements,
+                lines=lines,
+                counter=counter,
+                window_bounds=bounds,
+                capture_window_fn=lambda: img,
+                details=True,
+                max_elements=10,
+            )
+
+        assert truncated is False
+        # scale_x = 0.5, title_bar_h = 336 - 300 = 36; "Close" (ly=-31) is skipped,
+        # "Hello" keeps local_y = 200*0.5 - 36 = 64 instead of the old scale_y squash.
+        assert len(elements) == 1
+        node = elements["e1"]
+        assert node.local_x == pytest.approx(50.0)
+        assert node.local_y == pytest.approx(64.0)
+        assert any("skipped 1 title-bar (decoration) boxes" in ln for ln in lines)
+        assert counter[0] == 1
+
+    def test_portrait_window_with_desktop_fallback_retains_upper_half_boxes(self):
+        store = SnapshotStore()
+        elements: dict = {}
+        lines: list = []
+        counter = [0]
+        bounds = {"x": 0.0, "y": 0.0, "width": 1920.0, "height": 1080.0}
+        img = Image.new("RGBA", (800, 1000), (255, 255, 255, 255))
+        boxes = [
+            {"text": "TopMenu", "confidence": 0.95, "x": 40, "y": 50, "width": 100, "height": 40},
+        ]
+
+        with patch("deepin_computer_use.vision.ocr.is_ocr_available", return_value=(True, "ok")), patch(
+            "deepin_computer_use.vision.ocr.extract_text_boxes", return_value=boxes
+        ):
+            store._append_ocr_virtual_nodes(
+                elements=elements,
+                lines=lines,
+                counter=counter,
+                window_bounds=bounds,
+                capture_window_fn=lambda: img,
+                details=False,
+                max_elements=10,
+                window_bounds_source="desktop",
+            )
+
+        assert len(elements) == 1
+        assert elements["e1"].text == "TopMenu"
+        assert elements["e1"].local_y == pytest.approx(50.0 * (1080.0 / 1000.0))
+
+    def test_straddling_box_center_filter_and_clamp(self):
+        store = SnapshotStore()
+        elements: dict = {}
+        lines: list = []
+        counter = [0]
+        bounds = {"x": 100.0, "y": 50.0, "width": 400.0, "height": 300.0}
+        # scale_x = 0.5, title_bar_h = 36
+        img = Image.new("RGBA", (800, 672), (255, 255, 255, 255))
+        boxes = [
+            {"text": "MostlyTitle", "confidence": 0.9, "x": 10, "y": 30, "width": 60, "height": 40},  # ly=-21, lh=20 -> center -11 (skip)
+            {"text": "MostlyClient", "confidence": 0.9, "x": 10, "y": 60, "width": 60, "height": 40},  # ly=-6, lh=20 -> center +4 (clamp)
+        ]
+
+        with patch("deepin_computer_use.vision.ocr.is_ocr_available", return_value=(True, "ok")), patch(
+            "deepin_computer_use.vision.ocr.extract_text_boxes", return_value=boxes
+        ):
+            store._append_ocr_virtual_nodes(
+                elements=elements,
+                lines=lines,
+                counter=counter,
+                window_bounds=bounds,
+                capture_window_fn=lambda: img,
+                details=False,
+                max_elements=10,
+                window_bounds_source="atspi",
+            )
+
+        assert len(elements) == 1
+        assert elements["e1"].text == "MostlyClient"
+        assert elements["e1"].local_y == pytest.approx(0.0)
+        assert elements["e1"].height == pytest.approx(14.0)
+
+
+class TestForegroundChangedReporting:
+    def _setup_app(self, tmp_path, srv, exe_name):
+        exe = tmp_path / exe_name
+        exe.write_text("#!/bin/sh\necho hi\n")
+        exe.chmod(0o755)
+        fake_win = {"id": 1, "handle_id": 80, "identifier": 913, "pid": 4321, "app_id": exe_name, "title": "Kbd", "states": ["activated"]}
+        with patch("deepin_computer_use.dsh_helper.apps._build_desktop_catalog", return_value=[]), patch(
+            "deepin_computer_use.dsh_helper.apps._running_apps", return_value=[]
+        ):
+            app_handle = srv._handle_request("a1", "getApp", {"selector": str(exe)}, False)["appHandle"]
+        return app_handle, fake_win
+
+    def test_press_key_reports_foreground_changed(self, tmp_path):
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        app_handle, _fake_win = self._setup_app(tmp_path, srv, "kbd-app")
+        with patch("deepin_computer_use.dsh_helper.server.do_press_key", return_value={"dispatched": True}), patch(
+            "deepin_computer_use.dsh_helper.server.get_active_window", return_value=("kbd-app", "Kbd")
+        ):
+            with patch.object(srv, "_ensure_window_focus_for_keyboard", return_value=True):
+                res = srv._handle_request("k1", "pressKey", {"appHandle": app_handle, "key": "Return"}, False)
+            assert res == {"dispatched": True, "foregroundChanged": True}
+            with patch.object(srv, "_ensure_window_focus_for_keyboard", return_value=False):
+                res2 = srv._handle_request("k2", "pressKey", {"appHandle": app_handle, "key": "Return"}, False)
+            assert res2 == {"dispatched": True, "foregroundChanged": False}
+
+    def test_foreground_changed_ignores_title_change_and_detects_same_title_switch(self, tmp_path):
+        mon = MagicMock()
+        mon.is_connected = True
+        mon.has_active_notify = False
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), session_monitor=mon, enable_monitor=False)
+        app_handle, fake_win = self._setup_app(tmp_path, srv, "tok-app")
+
+        # 1. Title mutation on the same identifier must NOT report foregroundChanged=True
+        win_initial = {**fake_win, "title": "Doc 1", "activated": True}
+        win_renamed = {**fake_win, "title": "Doc 1 *", "activated": True}
+        current_wins = [win_initial]
+        mon.list_windows.side_effect = lambda: list(current_wins)
+
+        def _click_renames(*_a, **_k):
+            current_wins[:] = [win_renamed]
+            return {"dispatched": True}
+
+        with patch("deepin_computer_use.dsh_helper.server.resolve_window_bounds", return_value={"x": 0.0, "y": 0.0, "width": 400.0, "height": 300.0}), patch(
+            "deepin_computer_use.dsh_helper.server.do_click", side_effect=_click_renames
+        ):
+            wid = srv._handle_request("w1", "listWindows", {"appHandle": app_handle}, False)[0]["windowId"]
+            res = srv._handle_request("c1", "click", {"appHandle": app_handle, "windowId": wid, "x": 10, "y": 10}, False)
+        assert res["foregroundChanged"] is False
+
+        # 2. Same app_id + title across two distinct identifiers MUST report foregroundChanged=True
+        win_a = {**fake_win, "identifier": 913, "title": "Untitled", "activated": True}
+        win_b = {**fake_win, "identifier": 914, "handle_id": 81, "title": "Untitled", "activated": True}
+        current_wins[:] = [win_a]
+
+        def _click_switches(*_a, **_k):
+            current_wins[:] = [win_b]
+            return {"dispatched": True}
+
+        with patch("deepin_computer_use.dsh_helper.server.resolve_window_bounds", return_value={"x": 0.0, "y": 0.0, "width": 400.0, "height": 300.0}), patch(
+            "deepin_computer_use.dsh_helper.server.do_click", side_effect=_click_switches
+        ):
+            res2 = srv._handle_request("c2", "click", {"appHandle": app_handle, "windowId": wid, "x": 10, "y": 10}, False)
+        assert res2["foregroundChanged"] is True
+
+    def test_press_key_detects_action_caused_foreground_change_and_toggle_mouse(self, tmp_path):
+        mon = MagicMock()
+        mon.is_connected = True
+        mon.has_active_notify = False
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), session_monitor=mon, enable_monitor=False)
+        app_handle, fake_win = self._setup_app(tmp_path, srv, "key-fg-app")
+        win_other = {**fake_win, "identifier": 999, "handle_id": 99, "app_id": "other", "title": "Other", "activated": True}
+
+        current_wins = [fake_win]
+        mon.list_windows.side_effect = lambda: list(current_wins)
+
+        def _press_switches(*_a, **_k):
+            current_wins[:] = [win_other]
+            return {"dispatched": True}
+
+        with patch("deepin_computer_use.dsh_helper.server.do_press_key", side_effect=_press_switches):
+            res = srv._handle_request("k1", "pressKey", {"appHandle": app_handle, "key": "Tab", "modifiers": ["alt"]}, False)
+        assert res == {"dispatched": True, "foregroundChanged": True}
+
+        current_wins[:] = [fake_win]
+        with patch("deepin_computer_use.dsh_helper.server.resolve_window_bounds", return_value={"x": 0.0, "y": 0.0, "width": 400.0, "height": 300.0}), patch(
+            "deepin_computer_use.dsh_helper.server.mouse_down"
+        ), patch("deepin_computer_use.dsh_helper.server.mouse_up"):
+            wid = srv._handle_request("w1", "listWindows", {"appHandle": app_handle}, False)[0]["windowId"]
+            tm = srv._handle_request(
+                "tm1",
+                "toggleMouse",
+                {"appHandle": app_handle, "windowId": wid, "mouseButton": "left", "direction": "down"},
+                False,
+            )
+            assert tm == {"dispatched": True, "foregroundChanged": False}
+
+    def test_app_level_keyboard_keeps_second_active_window(self):
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        rec = AppRecord(
+            app_handle="app-dual-2",
+            id="id-dual-2",
+            identity="dual2",
+            name="Dual2",
+            bundle_id="org.dual2",
+            running=True,
+            pid=4321,
+            app_id="org.dual2",
+            executable_path="/usr/bin/dual2",
+            icon_path=None,
+        )
+        srv._apps[rec.app_handle] = rec
+        win1 = {"id": 1, "handle_id": 90, "identifier": 921, "pid": 4321, "app_id": "org.dual2", "title": "One", "states": []}
+        win2 = {"id": 2, "handle_id": 91, "identifier": 922, "pid": 4321, "app_id": "org.dual2", "title": "Two", "states": ["activated"]}
+        with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[win1, win2]), patch(
+            "deepin_computer_use.dsh_helper.server.focus_window", return_value=True
+        ) as mock_focus:
+            focused = srv._ensure_window_focus_for_keyboard(rec, None)
+        assert focused is False
+        mock_focus.assert_not_called()
+
+    def test_focus_check_matches_requested_window_not_first(self):
+        # Regression: `break` must stay inside the window_id loop, otherwise only the
+        # first window is inspected and the helper may focus the wrong window.
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        rec = AppRecord(
+            app_handle="app-dual",
+            id="id-dual",
+            identity="dual",
+            name="Dual",
+            bundle_id="org.dual",
+            running=True,
+            pid=4321,
+            app_id="org.dual",
+            executable_path="/usr/bin/dual",
+            icon_path=None,
+        )
+        srv._apps[rec.app_handle] = rec
+        win1 = {"id": 1, "handle_id": 90, "identifier": 921, "pid": 4321, "app_id": "org.dual", "title": "Dual One", "states": []}
+        win2 = {"id": 2, "handle_id": 91, "identifier": 922, "pid": 4321, "app_id": "org.dual", "title": "Dual Two", "states": ["activated"], "activated": True}
+        with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[win1, win2]), patch(
+            "deepin_computer_use.dsh_helper.server.focus_window", return_value=True
+        ) as mock_focus:
+            wins = srv._handle_request("w1", "listWindows", {"appHandle": "app-dual"}, False)
+            wid2 = wins[1]["windowId"]
+            focused = srv._ensure_window_focus_for_keyboard(rec, wid2)
+        assert focused is False
+        mock_focus.assert_not_called()

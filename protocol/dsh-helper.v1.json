@@ -160,6 +160,11 @@
       },
       "required": ["type", "requestId", "stage", "elapsedMs"],
       "additionalProperties": false
+    },
+    "WindowBoundsSource": {
+      "type": "string",
+      "description": "Origin/trust classification reported in listWindows/getState window.boundsSource.",
+      "enum": ["atspi", "cached", "atspi-suspect", "pixel-size", "desktop"]
     }
   }
 }

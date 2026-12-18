@@ -23,6 +23,10 @@ from ..proc_identity import is_password_role, matches_process_identity
 from ..wayland.outputs import get_desktop_geometry, get_displays
 from .errors import HelperError
 
+# Upper bound (logical px) for compositor SSD title-bar height (shared by
+# frame-relative AT-SPI bounds detection and OCR title-bar deduction).
+MAX_SSD_TITLE_BAR_HEIGHT = 64.0
+
 
 @dataclass(frozen=True)
 class VirtualOcrNode:
@@ -49,6 +53,8 @@ class Snapshot:
     window_id: Optional[str]
     elements: Dict[str, Any] = field(default_factory=dict)
     lines: List[str] = field(default_factory=list)
+    rebase_offset: Tuple[float, float] = (0.0, 0.0)
+    root_node: Any = None
 
 
 def _safe_desktop_geometry() -> Dict[str, int]:
@@ -136,13 +142,13 @@ def _find_atspi_window(atspi_app: Any, title: Optional[str]) -> Optional[Any]:
         return None
 
 
-def resolve_window_bounds(
+def resolve_window_bounds_with_source(
     win_info: Dict[str, Any],
     app_name: Optional[str] = None,
     cached_pixel_size: Optional[Tuple[int, int]] = None,
     pid_start_time: Optional[int] = None,
-) -> Dict[str, float]:
-    """Resolve global logical window bounds {x, y, width, height}."""
+) -> Tuple[Dict[str, float], str]:
+    """Resolve global logical window bounds {x, y, width, height} and its source."""
     geom = _safe_desktop_geometry()
     scale = 1.0
     try:
@@ -165,31 +171,59 @@ def resolve_window_bounds(
             if comp:
                 rect = comp.get_extents(Atspi.CoordType.SCREEN)
                 if rect.width > 0 and rect.height > 0:
-                    return {
-                        "x": float(rect.x),
-                        "y": float(rect.y),
-                        "width": float(rect.width),
-                        "height": float(rect.height),
-                    }
+                    return (
+                        {
+                            "x": float(rect.x),
+                            "y": float(rect.y),
+                            "width": float(rect.width),
+                            "height": float(rect.height),
+                        },
+                        "atspi",
+                    )
         except Exception:
             pass
 
     if cached_pixel_size and cached_pixel_size[0] > 0 and cached_pixel_size[1] > 0:
         w_log = max(1.0, cached_pixel_size[0] / scale)
         h_log = max(1.0, cached_pixel_size[1] / scale)
-        return {
+        return (
+            {
+                "x": float(geom.get("origin_x", 0)),
+                "y": float(geom.get("origin_y", 0)),
+                "width": w_log,
+                "height": h_log,
+            },
+            "pixel-size",
+        )
+
+    return (
+        {
             "x": float(geom.get("origin_x", 0)),
             "y": float(geom.get("origin_y", 0)),
-            "width": w_log,
-            "height": h_log,
-        }
+            "width": float(geom.get("logical_width", 1280)),
+            "height": float(geom.get("logical_height", 720)),
+        },
+        "desktop",
+    )
 
-    return {
-        "x": float(geom.get("origin_x", 0)),
-        "y": float(geom.get("origin_y", 0)),
-        "width": float(geom.get("logical_width", 1280)),
-        "height": float(geom.get("logical_height", 720)),
-    }
+
+def resolve_window_bounds(
+    win_info: Dict[str, Any],
+    app_name: Optional[str] = None,
+    cached_pixel_size: Optional[Tuple[int, int]] = None,
+    pid_start_time: Optional[int] = None,
+    return_source: bool = False,
+) -> Any:
+    """Resolve global logical window bounds {x, y, width, height}."""
+    bounds, source = resolve_window_bounds_with_source(
+        win_info,
+        app_name=app_name,
+        cached_pixel_size=cached_pixel_size,
+        pid_start_time=pid_start_time,
+    )
+    if return_source:
+        return bounds, source
+    return bounds
 
 
 def _element_actions(node: Any) -> List[str]:
@@ -278,6 +312,7 @@ class SnapshotStore:
         ocr_fallback: bool = True,
         ocr_min_atspi_nodes: int = 5,
         window_bounds: Optional[Dict[str, float]] = None,
+        window_bounds_source: Optional[str] = None,
         window_minimized: bool = False,
         capture_window_fn: Optional[Callable[[], Any]] = None,
         pid_start_time: Optional[int] = None,
@@ -291,17 +326,38 @@ class SnapshotStore:
         unreadable = False
         counter = [0]
         meaningful_atspi = [0]
+        root_node: Any = None
 
         atspi_app = _find_atspi_app(pid, app_id, app_name, pid_start_time=pid_start_time)
         if atspi_app is None:
             unreadable = True
             lines.append(f"# Accessibility tree unavailable for {app_name} (AT-SPI app not registered)")
+            rebase: Tuple[float, float] = (0.0, 0.0)
         else:
             root = _find_atspi_window(atspi_app, window_title) if window_id is not None else atspi_app
             if root is None:
                 unreadable = True
                 lines.append(f"# Window {window_id} has no accessible root")
+                rebase = (0.0, 0.0)
             else:
+                if window_id is not None:
+                    root_node = root
+                # Window-level reads only: AT-SPI SCREEN extents may be frame-relative
+                # under Wayland, so rebase them onto the trusted window bounds origin.
+                rebase = (0.0, 0.0)
+                if window_id is not None and window_bounds:
+                    try:
+                        root_comp = root.get_component_iface()
+                        if root_comp:
+                            rr = root_comp.get_extents(Atspi.CoordType.SCREEN)
+                            if rr.width > 0 and rr.height > 0:
+                                rebase = (
+                                    float(window_bounds["x"]) - float(rr.x),
+                                    float(window_bounds["y"]) - float(rr.y),
+                                )
+                    except Exception:
+                        rebase = (0.0, 0.0)
+
                 def visit(node: Any, depth: int) -> None:
                     nonlocal truncated, unreadable
                     if counter[0] >= max_elements:
@@ -352,7 +408,9 @@ class SnapshotStore:
                             comp = node.get_component_iface()
                             if comp:
                                 r = comp.get_extents(Atspi.CoordType.SCREEN)
-                                parts.append(f"bounds=({r.x},{r.y},{r.width}x{r.height})")
+                                parts.append(
+                                    f"bounds=({int(round(r.x + rebase[0]))},{int(round(r.y + rebase[1]))},{r.width}x{r.height})"
+                                )
                         except Exception:
                             pass
                     lines.append(" ".join(parts))
@@ -406,6 +464,7 @@ class SnapshotStore:
                 capture_window_fn=capture_window_fn,
                 details=details,
                 max_elements=max_elements,
+                window_bounds_source=window_bounds_source,
             )
             if timings_out is not None:
                 timings_out["ocr_ms"] = (time.monotonic() - t_ocr) * 1000.0
@@ -414,7 +473,14 @@ class SnapshotStore:
             if any(isinstance(v, VirtualOcrNode) for v in elements.values()):
                 unreadable = False
 
-        snap = Snapshot(snapshot_id=snap_id, window_id=window_id, elements=elements, lines=lines)
+        snap = Snapshot(
+            snapshot_id=snap_id,
+            window_id=window_id,
+            elements=elements,
+            lines=lines,
+            rebase_offset=rebase,
+            root_node=root_node,
+        )
         self._current[app_handle] = snap
 
         diff_key = (app_handle, window_id)
@@ -457,6 +523,7 @@ class SnapshotStore:
         capture_window_fn: Callable[[], Any],
         details: bool,
         max_elements: int,
+        window_bounds_source: Optional[str] = None,
     ) -> bool:
         try:
             from ..vision.ocr import extract_text_boxes, is_ocr_available
@@ -489,26 +556,51 @@ class SnapshotStore:
 
         scale_x = float(window_bounds["width"]) / float(img_w)
         scale_y = float(window_bounds["height"]) / float(img_h)
+        img_h_logical = img_h * scale_x
+        raw_title_bar_h = img_h_logical - float(window_bounds["height"])
+        trusted_for_title_bar = window_bounds_source in (None, "atspi", "cached")
+        if trusted_for_title_bar and 0.0 < raw_title_bar_h <= MAX_SSD_TITLE_BAR_HEIGHT:
+            eff_scale_y = scale_x
+            title_bar_h = raw_title_bar_h
+        else:
+            eff_scale_y = scale_y
+            title_bar_h = 0.0
         wx = float(window_bounds.get("x", 0.0))
         wy = float(window_bounds.get("y", 0.0))
 
         boxes_sorted = sorted(
             boxes,
-            key=lambda b: (round(b["y"] * scale_y / 24.0), round(b["x"] * scale_x / 16.0), str(b.get("text", ""))),
+            key=lambda b: (round(b["y"] * eff_scale_y / 24.0), round(b["x"] * scale_x / 16.0), str(b.get("text", ""))),
         )
 
         ocr_truncated = False
         lines.append("# RapidOCR virtual elements (AT-SPI sparse; click by elementId supported)")
+        # Map boxes to window-logical space first: boxes whose center falls inside the
+        # SSD title bar are skipped without consuming max_elements quota.
+        mapped = []
+        skipped_title_bar = 0
         for b in boxes_sorted:
+            lx = float(b["x"]) * scale_x
+            lw = max(1.0, float(b["width"]) * scale_x)
+            ly = float(b["y"]) * eff_scale_y - title_bar_h
+            lh = max(1.0, float(b["height"]) * eff_scale_y)
+            if ly + lh / 2.0 <= 0:
+                skipped_title_bar += 1
+                continue
+            if ly < 0:
+                lh = max(1.0, lh + ly)
+                ly = 0.0
+            mapped.append((b, lx, ly, lw, lh))
+
+        if skipped_title_bar > 0:
+            lines.append(f"# skipped {skipped_title_bar} title-bar (decoration) boxes")
+
+        for b, lx, ly, lw, lh in mapped:
             if counter[0] >= max_elements:
                 ocr_truncated = True
                 break
             counter[0] += 1
             eid = f"e{counter[0]}"
-            lx = float(b["x"]) * scale_x
-            ly = float(b["y"]) * scale_y
-            lw = max(1.0, float(b["width"]) * scale_x)
-            lh = max(1.0, float(b["height"]) * scale_y)
             gx = wx + lx
             gy = wy + ly
             text = str(b.get("text") or "").strip()
@@ -531,13 +623,17 @@ class SnapshotStore:
             lines.append(" ".join(parts))
         return ocr_truncated
 
-    def _get_element(self, app_handle: str, snapshot_id: str, element_id: str) -> Any:
+    def _get_snapshot(self, app_handle: str, snapshot_id: str) -> Snapshot:
         snap = self._current.get(app_handle)
         if snap is None or snap.snapshot_id != snapshot_id:
             raise HelperError(
                 "STALE_SNAPSHOT",
                 "Accessibility snapshot is missing or stale; call getAccessibilityTree again",
             )
+        return snap
+
+    def _get_element(self, app_handle: str, snapshot_id: str, element_id: str) -> Any:
+        snap = self._get_snapshot(app_handle, snapshot_id)
         node = snap.elements.get(element_id)
         if node is None:
             raise HelperError("ELEMENT_NOT_FOUND", f"Element '{element_id}' not found in snapshot '{snapshot_id}'")
@@ -697,16 +793,44 @@ class SnapshotStore:
             ok = bool(txt_iface.add_selection(sel_start, sel_end))
         return {"dispatched": ok}
 
-    def get_element_center(self, app_handle: str, snapshot_id: str, element_id: str) -> Tuple[float, float]:
-        node = self._get_element(app_handle, snapshot_id, element_id)
+    def get_snapshot_window_id(self, app_handle: str, snapshot_id: str) -> Optional[str]:
+        return self._get_snapshot(app_handle, snapshot_id).window_id
+
+    def get_element_center(
+        self,
+        app_handle: str,
+        snapshot_id: str,
+        element_id: str,
+        window_bounds: Optional[Dict[str, float]] = None,
+    ) -> Tuple[float, float]:
+        snap = self._get_snapshot(app_handle, snapshot_id)
+        node = snap.elements.get(element_id)
+        if node is None:
+            raise HelperError("ELEMENT_NOT_FOUND", f"Element '{element_id}' not found in snapshot '{snapshot_id}'")
         if isinstance(node, VirtualOcrNode):
+            if window_bounds is not None:
+                return (
+                    float(window_bounds["x"]) + node.local_x + node.width / 2.0,
+                    float(window_bounds["y"]) + node.local_y + node.height / 2.0,
+                )
             return node.center
         try:
             comp = node.get_component_iface()
             if comp:
                 r = comp.get_extents(Atspi.CoordType.SCREEN)
                 if r.width > 0 and r.height > 0:
-                    return float(r.x + r.width / 2.0), float(r.y + r.height / 2.0)
+                    rx, ry = snap.rebase_offset
+                    if window_bounds is not None and snap.root_node is not None:
+                        try:
+                            root_comp = snap.root_node.get_component_iface()
+                            if root_comp:
+                                rr = root_comp.get_extents(Atspi.CoordType.SCREEN)
+                                if rr.width > 0 and rr.height > 0:
+                                    rx = float(window_bounds["x"]) - float(rr.x)
+                                    ry = float(window_bounds["y"]) - float(rr.y)
+                        except Exception:
+                            pass
+                    return float(r.x + rx + r.width / 2.0), float(r.y + ry + r.height / 2.0)
         except Exception as exc:
             raise HelperError("ELEMENT_NOT_VISIBLE", f"Cannot read bounds for '{element_id}': {exc}") from exc
         raise HelperError("ELEMENT_NOT_VISIBLE", f"Element '{element_id}' has no visible bounds")

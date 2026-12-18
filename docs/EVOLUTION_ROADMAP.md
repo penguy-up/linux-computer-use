@@ -8,7 +8,7 @@
 
 ## 一、核心维度对比：Deepin 25 Treeland vs macOS / Windows CUA
 
-| 维度 | 官方 macOS / Windows 能力 | 当前 `deepin-computer-use`（v1.8.1） | 当前状态与实机缺口 |
+| 维度 | 官方 macOS / Windows 能力 | 当前 `deepin-computer-use`（v1.8.2） | 当前状态与实机缺口 |
 | :--- | :--- | :--- | :--- |
 | **图像采集** | `ScreenCaptureKit` / WGC 后台单窗口采集 | 原生 `ext_image_copy_capture_v1`（SHM + `zwp_linux_dmabuf_v1` + `libgbm` 后台单窗抓帧，`grim -` 兜底） | **已追平**（注：Treeland 对最小化窗口暂停合成，需先 `show()` 或跑在 Headless 虚拟桌面） |
 | **多屏 & HiDPI 坐标** | 原生逻辑 Point 坐标统一 | `zxdg_output_v1` + `treeland_output_manager_v2` 主屏识别 + `align_logical` 自动归一化 | **已追平** |
@@ -20,7 +20,7 @@
 
 ---
 
-## 二、已落地里程碑（v1.0 – v1.8.1）
+## 二、已落地里程碑（v1.0 – v1.8.2）
 
 - **v1.0 – v1.4（底层协议与零抢占底座）** ✅
   - `ext_image_copy_capture_v1` SHM 全屏 + DMA-BUF 后台单窗抓帧、`zxdg_output_v1` 多屏 HiDPI 归一化。
@@ -45,6 +45,8 @@
 - **v1.8.1（`findApps` 兼容修复与无 `python3-gi` CI 兜底）** ✅
   - **`findApps` 兼容修复（`displayName`）**：`dsh_helper/apps.py` `find_apps` 补齐 `displayName` 字段，修复 `@deepseek-ai/dsh-cua` `AppsResult.parse` 的 `ZodError`。
   - **无 `python3-gi` CI 环境兜底**：`atspi/tree.py` 补齐 `Atspi = None` 占位，修复 `ubuntu-latest` 无 `gi` 环境下的 Release/CI 单测失败。
+- **v1.8.2（窗口坐标可信源与焦点/坐标精修）** ✅
+  - 窗口坐标可信源（AT-SPI frame 相对坐标识别 + 可信缓存 + 可疑时拒绝指针派发）、无障碍树按可信原点 rebase、OCR 合成剔除 SSD 标题栏并修正 y 映射、键盘/指针操作返回 `foregroundChanged`。
 
 ---
 
@@ -52,15 +54,16 @@
 
 > 同步跟随 **DeepSeek Harness（`dsh`）** 官方版本节奏（当前已对齐 `dsh 0.3.0-rc.4`，持续跟踪 `@deepseek-ai/dsh-cua`、`cua/operation-prepare`、`NativeOnlyOperations` 与 `@deepseek-ai/dsh-cua-animations` `cuaAnimationPreference`）。
 
-### 1. v1.8.2 · 急停、基准与坐标精修
-- **全局急停热键（Kill Switch）**：引入 OS 级全局双按 `Esc` / `GlobalShortcuts` Portal 急停监听，触发后立即中止活跃操作并逆序释放全部 `heldInputs`。
+### 1. v1.8.3 · 急停、Treeland 0.12.5 / 0.9.1 适配与性能基准
+- **`treeland_active_notify_v1` 滚轮事件语义适配**：将 `wheel (reason=1)` 从持久态改为离散脉冲事件（不置 `_user_active`，上下滚均刷新 `_last_user_activity_ts`），避免向上滚动后 `inputGap` 永久误判 `USER_ACTIVE`。
+- **全局急停热键（Kill Switch）**：引入 OS 级全局双按 `Esc` / `GlobalShortcuts` Portal 急停监听（注：`treeland_shortcut_manager_v3` 需独占 `acquire` 且通常已被 DDE 占用，优先采用 Portal 或只读输入监听），触发后立即中止活跃操作并逆序释放全部 `heldInputs`。
 - **方法级 Schema 校验**：将 `protocol/dsh-helper.v1.json` 从 Envelope 级扩展至 25 个公开方法 + 6 个 `NativeOnlyOperations` 的参数与返回值校验，并跟进 `dsh 0.3.0` 正式版。
 - **`--bench` 延迟基准**：基于五段耗时打点输出 `capture / atspi / ocr / input / total` 的 `p50 / p95` 基准表。
-- **非最大化窗口全局坐标增强**与**密码框写入 HITL 审批闭环**。
+- **非最大化窗口全局坐标增强与文档同步**：探索 `treeland_snap_target_v1`（`pidfd` + 合成器全局逻辑坐标 `snap_region`）作为 `atspi-suspect` 场景辅助坐标校准、密码框写入 HITL 审批闭环，并将 README / 路线图系统标识同步至 `Deepin OS V25 / 27`。
 
 ### 2. v1.9.0 · DSH 隔离桌面与视觉覆盖层
 - **DSH 原生 Headless 隔离模式（Fail-Closed）**：在 `@penguy-up/dsh-cua-linux` 与 `dsh_helper` 中完整透出 `isolatedDesktop` 与 `isolatedDesktopBackend`，打通 `socket_path` 至采集、虚拟指针与非 AM 启动链，启动失败时 Fail-Closed 报错不回退宿主桌面。
-- **Linux 版 `dsh-cua-animator`**：基于 `zwlr_layer_shell_v1`（overlay 层 + 空 `wl_region` 鼠标穿透）实现轻量化覆盖层进程，响应 `cuaAnimationPreference` 与 `cua/operation-prepare` 协议（还原钴蓝窗口边框与虚拟指针点击波纹，且禁止在密码框上方绘制）。
+- **Linux 版 `dsh-cua-animator`**：基于 `zwlr_layer_shell_v1`（overlay 层 + 空 `wl_region` 鼠标穿透）并结合 `treeland_dde_shell_manager_v2`（`always_on_top` / `skip_flag` / `set_accept_keyboard_focus(0)`）实现轻量化覆盖层进程，响应 `cuaAnimationPreference` 与 `cua/operation-prepare` 协议（还原钴蓝窗口边框与虚拟指针点击波纹，且禁止在密码框上方绘制）。
 
 ### 3. v2.0 · Rust 单一原生内核跃迁与零依赖 `dsh plugin add`
 以 `v1.9` 定型的 `protocol/dsh-helper.v1.json` 与全量离线单测为行为真源和黑盒验收标准，采用**绞杀者模式（Strangler Fig）**从 Python 探索期平滑跃迁至「Rust 单一原生内核 + 极薄多端外壳」：
@@ -71,3 +74,32 @@
   - `core/wayland` & `core/input`：原生 `treeland-protocols` + `ext_image_copy_capture_v1` / `uinput`，并增加 `xdg-desktop-portal`（`ScreenCast` + PipeWire + `RemoteDesktop` + `GlobalShortcuts`）泛 Wayland 降级后端。
   - `core/cli`：产出单一原生二进制 `dcu`（`dcu dsh-helper` / `dcu mcp` / `dcu animator` / `dcu doctor`）。
 - **纯 `dsh plugin add` 零依赖分发**：通过 GitHub Actions 自动产出 `linux-x64` / `linux-arm64` 预编译二进制并随 `@penguy-up/dsh-cua-linux` npm 包分发，普通 Deepin V25 用户无需安装 Python / `python3-gi` / `Pillow` / `evdev` 即可开箱即用；小众或未预编译架构（如 `loongarch64`）仍可优雅回退至 Python 后端。
+
+---
+
+## 四、版本命名与发布规范
+
+### 1. 语义化版本规则（SemVer：`vMAJOR.MINOR.PATCH`）
+- **`MAJOR`（大版本）**：架构级跃迁或不兼容协议变更（如 `v2.0.0` Rust 原生内核替换与 CLI 重构）。
+- **`MINOR`（次版本）**：向后兼容的新特性或新集成能力（如 `v1.7.0` 常驻监听与 OCR 混合树、`v1.8.0` 密码硬屏蔽与协议真源、`v1.9.0` 隔离模式与覆盖层）。
+- **`PATCH`（修订版）**：向后兼容的缺陷修复、坐标/焦点精修、小范围协议适配与依赖兼容（如 `v1.8.1`、`v1.8.2`、`v1.8.3`）。
+- **预发布后缀**：仅在未定型验证阶段使用 `-alpha.N` / `-rc.N`（如 `v1.9.0-rc.1`）；正式 Release 与 npm 包必须使用三段式纯版本号。
+
+### 2. 三端版本号单一真源
+每次发版必须保证以下三处版本号完全一致（由 `.github/workflows/release.yml` 强制校验）：
+1. `pyproject.toml` → `project.version`
+2. `packages/dsh-cua-linux/package.json` → `version`
+3. `deepin_computer_use/__init__.py` → `__version__`（`PackageNotFoundError` 兜底值）
+
+同时，`docs/EVOLUTION_ROADMAP.md` 中“已落地里程碑”记录当前发布版本，“下一步演进规划”标题必须顺延至下一规划版本号，禁止与已完成版本重号。
+
+### 3. Git 分支、提交与 Tag 规范
+- **分支命名**：次版本特性分支使用 `feat/v<major>.<minor>`（如 `feat/v1.9`）；修订/修复或发版准备分支使用 `fix/v<major>.<minor>.<patch>` 或 `release/v<major>.<minor>.<patch>`（避免使用纯数字分支名如 `1.8.2`）。
+- **提交信息（Conventional Commits）**：日常提交使用 `feat:` / `fix:` / `ci:` / `docs:` / `refactor:` / `test:`；发版提交统一格式为 `release: vX.Y.Z — <一句话核心变更>`。
+- **Tag 与自动发布**：仅在 `main` 分支合并完成后打附注 Tag `vX.Y.Z`；推送 `v*` Tag 自动触发 `.github/workflows/release.yml` 构建 Python Wheel 与 `@penguy-up/dsh-cua-linux` tarball，并发布 GitHub Release 与 npm 包。
+
+### 4. 发版前必检清单（Release Gate）
+1. 常规环境全量单测通过：`pytest -v`。
+2. 模拟无 `python3-gi` CI 环境全量单测通过：`python3 -c 'import sys; sys.modules["gi"] = None; import pytest; sys.exit(pytest.main(["-v"]))'`。
+3. Shell 脚本语法检查通过：`bash -n scripts/run_server.sh scripts/setup_permissions.sh scripts/dsh_cua_helper.sh`。
+4. 三端版本号一致，且 `packages/dsh-cua-linux/src/` 与 `packages/dsh-cua-linux/lib/` 编译产物已同步。
