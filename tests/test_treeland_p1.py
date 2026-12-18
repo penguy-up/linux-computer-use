@@ -71,7 +71,7 @@ def test_parse_keyboard_state_and_activity_events():
     parsed = input_state.parse_activity_events(notifier_id, aevents)
     assert parsed == [
         {"type": "activity", "source": "mouse", "state": "active"},
-        {"type": "activity", "source": "wheel", "state": "inactive"},
+        {"type": "activity", "source": "wheel", "state": "inactive", "pulse": True, "direction": "down"},
         {"type": "drag", "state": "started"},
         {"type": "drag", "state": "dropped"},
     ]

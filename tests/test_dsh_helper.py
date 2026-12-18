@@ -1056,6 +1056,31 @@ class TestForegroundChangedReporting:
         assert focused is False
         mock_focus.assert_not_called()
 
+
+def test_resolve_window_bounds_uses_matching_display_scale_for_multi_monitor():
+    from deepin_computer_use.dsh_helper.accessibility import resolve_window_bounds_with_source
+
+    displays = [
+        {"name": "eDP-1", "x": 0, "y": 0, "logical_width": 1920, "logical_height": 1080, "scale": 2.0, "primary": True},
+        {"name": "HDMI-A-1", "x": 1920, "y": 0, "logical_width": 2560, "logical_height": 1440, "scale": 1.0, "primary": False},
+    ]
+    with patch("deepin_computer_use.dsh_helper.accessibility.get_displays", return_value=displays), patch(
+        "deepin_computer_use.dsh_helper.accessibility._find_atspi_app", return_value=None
+    ):
+        bounds_hdmi, src_hdmi = resolve_window_bounds_with_source(
+            {"pid": 1, "app_id": "demo", "title": "Win", "outputs": ["HDMI-A-1"]},
+            cached_pixel_size=(800, 600),
+        )
+        bounds_edp, src_edp = resolve_window_bounds_with_source(
+            {"pid": 1, "app_id": "demo", "title": "Win", "outputs": ["eDP-1"]},
+            cached_pixel_size=(800, 600),
+        )
+
+    assert src_hdmi == "pixel-size"
+    assert bounds_hdmi["width"] == 800.0 and bounds_hdmi["height"] == 600.0
+    assert src_edp == "pixel-size"
+    assert bounds_edp["width"] == 400.0 and bounds_edp["height"] == 300.0
+
     def test_focus_check_matches_requested_window_not_first(self):
         # Regression: `break` must stay inside the window_id loop, otherwise only the
         # first window is inspected and the helper may focus the wrong window.
@@ -1083,3 +1108,28 @@ class TestForegroundChangedReporting:
             focused = srv._ensure_window_focus_for_keyboard(rec, wid2)
         assert focused is False
         mock_focus.assert_not_called()
+
+
+def test_resolve_window_bounds_uses_matching_display_scale_for_multi_monitor():
+    from deepin_computer_use.dsh_helper.accessibility import resolve_window_bounds_with_source
+
+    displays = [
+        {"name": "eDP-1", "x": 0, "y": 0, "logical_width": 1920, "logical_height": 1080, "scale": 2.0, "primary": True},
+        {"name": "HDMI-A-1", "x": 1920, "y": 0, "logical_width": 2560, "logical_height": 1440, "scale": 1.0, "primary": False},
+    ]
+    with patch("deepin_computer_use.dsh_helper.accessibility.get_displays", return_value=displays), patch(
+        "deepin_computer_use.dsh_helper.accessibility._find_atspi_app", return_value=None
+    ):
+        bounds_hdmi, src_hdmi = resolve_window_bounds_with_source(
+            {"pid": 1, "app_id": "demo", "title": "Win", "outputs": ["HDMI-A-1"]},
+            cached_pixel_size=(800, 600),
+        )
+        bounds_edp, src_edp = resolve_window_bounds_with_source(
+            {"pid": 1, "app_id": "demo", "title": "Win", "outputs": ["eDP-1"]},
+            cached_pixel_size=(800, 600),
+        )
+
+    assert src_hdmi == "pixel-size"
+    assert bounds_hdmi["width"] == 800.0 and bounds_hdmi["height"] == 600.0
+    assert src_edp == "pixel-size"
+    assert bounds_edp["width"] == 400.0 and bounds_edp["height"] == 300.0

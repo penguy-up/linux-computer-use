@@ -3,12 +3,12 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![CI](https://github.com/penguy-up/linux-computer-use/actions/workflows/ci.yml/badge.svg)](https://github.com/penguy-up/linux-computer-use/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/penguy-up/linux-computer-use?color=green)](https://github.com/penguy-up/linux-computer-use/releases)
-[![Deepin](https://img.shields.io/badge/Deepin%20OS-V25%20Wayland-0078d7.svg)](https://www.deepin.org/)
+[![Deepin](https://img.shields.io/badge/Deepin%20OS-V25%20%2F%2027%20Wayland-0078d7.svg)](https://www.deepin.org/)
 [![Compositor](https://img.shields.io/badge/Compositor-Treeland%20(wlroots)-success.svg)](https://github.com/linuxdeepin/treeland)
 
 简体中文 | [English](README.en.md)
 
-面向 **Deepin OS V25（Treeland Wayland 合成器）** 的「一核多壳 · 人机共存」**Computer Use（桌面交互）运行时**。
+面向 **Deepin OS V25 / 27（Treeland Wayland 合成器）** 的「一核多壳 · 人机共存」**Computer Use（桌面交互）运行时**。
 
 本项目采用纯 Python 原生实现 Wayland / Treeland 协议与 AT-SPI2 语义控制（`py3-none-any`，免编译二进制），针对 Agent 自动化中**“不与用户争抢物理鼠标与键盘焦点”**的核心需求提供完整的防抢占、隔离虚拟桌面与安全护栏，并对外提供三种一等接入形态：
 

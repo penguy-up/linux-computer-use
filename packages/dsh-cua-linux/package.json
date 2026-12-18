@@ -1,7 +1,7 @@
 {
   "name": "@penguy-up/dsh-cua-linux",
   "description": "Linux（Deepin 25 / Treeland Wayland）原生 Computer Use 插件：支持后台无打扰单窗截屏、AT-SPI2 + RapidOCR 混合无障碍树操控与防撞车安全输入。",
-  "version": "1.8.2",
+  "version": "1.8.3",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/penguy-up/linux-computer-use.git",

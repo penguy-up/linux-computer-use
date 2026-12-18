@@ -3,12 +3,12 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![CI](https://github.com/penguy-up/linux-computer-use/actions/workflows/ci.yml/badge.svg)](https://github.com/penguy-up/linux-computer-use/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/penguy-up/linux-computer-use?color=green)](https://github.com/penguy-up/linux-computer-use/releases)
-[![Deepin](https://img.shields.io/badge/Deepin%20OS-V25%20Wayland-0078d7.svg)](https://www.deepin.org/)
+[![Deepin](https://img.shields.io/badge/Deepin%20OS-V25%20%2F%2027%20Wayland-0078d7.svg)](https://www.deepin.org/)
 [![Compositor](https://img.shields.io/badge/Compositor-Treeland%20(wlroots)-success.svg)](https://github.com/linuxdeepin/treeland)
 
 [简体中文](README.md) | English
 
-A **"One Core, Multiple Surfaces · Human-Agent Coexistence"** **Computer Use** runtime tailored for **Deepin OS V25** running the **Treeland** Wayland compositor.
+A **"One Core, Multiple Surfaces · Human-Agent Coexistence"** **Computer Use** runtime tailored for **Deepin OS V25 / 27** running the **Treeland** Wayland compositor.
 
 Implemented in pure Python (`py3-none-any`, zero bundled native binaries) over native Wayland/Treeland protocols and AT-SPI2, it is designed so AI agents never hijack the user's physical mouse or keyboard focus, and exposes three first-class integrations from one runtime:
 

@@ -12,6 +12,10 @@ export PYTHONUNBUFFERED=1
 
 if [ ! -w /dev/uinput ] && getent group input >/dev/null 2>&1; then
     if id -nG "$USER" 2>/dev/null | grep -qw input; then
+        if [ "$#" -gt 0 ]; then
+            printf -v _dcu_args '%q ' "$@"
+            exec sg input -c "python3 -m deepin_computer_use.dsh_helper ${_dcu_args}"
+        fi
         exec sg input -c "python3 -m deepin_computer_use.dsh_helper"
     fi
 fi

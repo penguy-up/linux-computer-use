@@ -1,4 +1,4 @@
-# Deepin Computer Use 演进路线图（专注 Deepin OS V25 / Treeland，对齐并超越 macOS / Windows CUA）
+# Deepin Computer Use 演进路线图（专注 Deepin OS V25 / 27 · Treeland，对齐并超越 macOS / Windows CUA）
 
 本文档基于 Deepin OS V25（Treeland / `treeland-protocols`）实机验证与 DeepSeek Harness（`dsh` `0.3.0-rc.4`）原生集成实践，梳理已完成能力、真实差距与下一步演进规划。
 
@@ -8,7 +8,7 @@
 
 ## 一、核心维度对比：Deepin 25 Treeland vs macOS / Windows CUA
 
-| 维度 | 官方 macOS / Windows 能力 | 当前 `deepin-computer-use`（v1.8.2） | 当前状态与实机缺口 |
+| 维度 | 官方 macOS / Windows 能力 | 当前 `deepin-computer-use`（v1.8.3） | 当前状态与实机缺口 |
 | :--- | :--- | :--- | :--- |
 | **图像采集** | `ScreenCaptureKit` / WGC 后台单窗口采集 | 原生 `ext_image_copy_capture_v1`（SHM + `zwp_linux_dmabuf_v1` + `libgbm` 后台单窗抓帧，`grim -` 兜底） | **已追平**（注：Treeland 对最小化窗口暂停合成，需先 `show()` 或跑在 Headless 虚拟桌面） |
 | **多屏 & HiDPI 坐标** | 原生逻辑 Point 坐标统一 | `zxdg_output_v1` + `treeland_output_manager_v2` 主屏识别 + `align_logical` 自动归一化 | **已追平** |
@@ -20,7 +20,7 @@
 
 ---
 
-## 二、已落地里程碑（v1.0 – v1.8.2）
+## 二、已落地里程碑（v1.0 – v1.8.3）
 
 - **v1.0 – v1.4（底层协议与零抢占底座）** ✅
   - `ext_image_copy_capture_v1` SHM 全屏 + DMA-BUF 后台单窗抓帧、`zxdg_output_v1` 多屏 HiDPI 归一化。
@@ -47,21 +47,21 @@
   - **无 `python3-gi` CI 环境兜底**：`atspi/tree.py` 补齐 `Atspi = None` 占位，修复 `ubuntu-latest` 无 `gi` 环境下的 Release/CI 单测失败。
 - **v1.8.2（窗口坐标可信源与焦点/坐标精修）** ✅
   - 窗口坐标可信源（AT-SPI frame 相对坐标识别 + 可信缓存 + 可疑时拒绝指针派发）、无障碍树按可信原点 rebase、OCR 合成剔除 SSD 标题栏并修正 y 映射、键盘/指针操作返回 `foregroundChanged`。
+- **v1.8.3（滚轮语义修复、全局急停、方法级 Schema、基准测试与 CI 门禁）** ✅
+  - **`treeland_active_notify_v1` 滚轮脉冲适配**：`session_monitor.py` 将 `wheel (reason=1)` 作为离散脉冲处理，不再置 `_user_active`，上下滚均刷新 `_last_user_activity_ts`，修复向上滚动后 `inputGap` 永久误判 `USER_ACTIVE` 的问题；`input_state.py` 同步标注 `pulse` 与 `direction`。
+  - **全局急停热键（Kill Switch）**：新增只读被动监听模块 `input/kill_switch.py`（双按 `Esc` 触发，绝不独占 `grab()`），触发后立即中止活跃操作、逆序释放全部 `heldInputs` 并返回 `USER_ABORTED`（支持 `DCU_KILL_SWITCH=0` 关闭）。
+  - **多屏异构 DPI 与脚本参数修复**：`accessibility.py` 按窗口所属 `outputs` 匹配显示缩放比；`scripts/dsh_cua_helper.sh` 的 `sg input` 分支补齐 `"$@"` 透传。
+  - **方法级 Schema 校验与 `server.py` 调度拆解**：`protocol/dsh-helper.v1.json` 补齐 31 个方法的 `x-methods` 参数/返回值 Schema；`dsh_helper/server.py` 拆分为 31 个独立处理器方法与 dispatch 映射表；`tests/test_protocol_spec.py` 新增递归 Schema 契约校验。
+  - **`--bench` 延迟基准与 CI 门禁补齐**：新增 `benchmark.py` 与 `--bench` / `--iterations` / `--bench-ocr` / `--bench-json` CLI 选项；`ci.yml` 补齐无 `gi` 校验、三端版本号一致性检查与 DSH 插件 JS 语法检查。
+  - **`treeland_snap_target_v1` 协议实机评估**：实机审查 `/usr/share/treeland-protocols/treeland-snap-target-unstable-v1.xml` 确认其为单会话光标悬停快照提示协议（并发独占 `snap_busy`，仅上报光标下矩形且要求启动后冻结布局），不适合作为通用多窗口全局坐标轮询源；密码框写入 HITL 审批闭环顺延至 `v1.9.0`。
 
 ---
 
-## 三、下一步演进规划（v1.8.2 → v2.0）
+## 三、下一步演进规划（v1.9.0 → v2.0）
 
 > 同步跟随 **DeepSeek Harness（`dsh`）** 官方版本节奏（当前已对齐 `dsh 0.3.0-rc.4`，持续跟踪 `@deepseek-ai/dsh-cua`、`cua/operation-prepare`、`NativeOnlyOperations` 与 `@deepseek-ai/dsh-cua-animations` `cuaAnimationPreference`）。
 
-### 1. v1.8.3 · 急停、Treeland 0.12.5 / 0.9.1 适配与性能基准
-- **`treeland_active_notify_v1` 滚轮事件语义适配**：将 `wheel (reason=1)` 从持久态改为离散脉冲事件（不置 `_user_active`，上下滚均刷新 `_last_user_activity_ts`），避免向上滚动后 `inputGap` 永久误判 `USER_ACTIVE`。
-- **全局急停热键（Kill Switch）**：引入 OS 级全局双按 `Esc` / `GlobalShortcuts` Portal 急停监听（注：`treeland_shortcut_manager_v3` 需独占 `acquire` 且通常已被 DDE 占用，优先采用 Portal 或只读输入监听），触发后立即中止活跃操作并逆序释放全部 `heldInputs`。
-- **方法级 Schema 校验**：将 `protocol/dsh-helper.v1.json` 从 Envelope 级扩展至 25 个公开方法 + 6 个 `NativeOnlyOperations` 的参数与返回值校验，并跟进 `dsh 0.3.0` 正式版。
-- **`--bench` 延迟基准**：基于五段耗时打点输出 `capture / atspi / ocr / input / total` 的 `p50 / p95` 基准表。
-- **非最大化窗口全局坐标增强与文档同步**：探索 `treeland_snap_target_v1`（`pidfd` + 合成器全局逻辑坐标 `snap_region`）作为 `atspi-suspect` 场景辅助坐标校准、密码框写入 HITL 审批闭环，并将 README / 路线图系统标识同步至 `Deepin OS V25 / 27`。
-
-### 2. v1.9.0 · DSH 隔离桌面与视觉覆盖层
+### 1. v1.9.0 · DSH 隔离桌面与视觉覆盖层
 - **DSH 原生 Headless 隔离模式（Fail-Closed）**：在 `@penguy-up/dsh-cua-linux` 与 `dsh_helper` 中完整透出 `isolatedDesktop` 与 `isolatedDesktopBackend`，打通 `socket_path` 至采集、虚拟指针与非 AM 启动链，启动失败时 Fail-Closed 报错不回退宿主桌面。
 - **Linux 版 `dsh-cua-animator`**：基于 `zwlr_layer_shell_v1`（overlay 层 + 空 `wl_region` 鼠标穿透）并结合 `treeland_dde_shell_manager_v2`（`always_on_top` / `skip_flag` / `set_accept_keyboard_focus(0)`）实现轻量化覆盖层进程，响应 `cuaAnimationPreference` 与 `cua/operation-prepare` 协议（还原钴蓝窗口边框与虚拟指针点击波纹，且禁止在密码框上方绘制）。
 

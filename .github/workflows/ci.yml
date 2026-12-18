@@ -29,8 +29,29 @@ jobs:
       - name: Check shell scripts syntax
         run: bash -n scripts/run_server.sh scripts/setup_permissions.sh scripts/dsh_cua_helper.sh
 
+      - name: Verify three-way version consistency
+        run: |
+          PYPROJECT_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          PKG_VER=$(python3 -c 'import json; print(json.load(open("packages/dsh-cua-linux/package.json"))["version"])')
+          INIT_VER=$(python3 -c 'import re; txt = open("deepin_computer_use/__init__.py").read(); m = re.search(r"__version__\s*=\s*\"([^\"]+)\"", txt); print(m.group(1) if m else "")')
+          echo "pyproject=$PYPROJECT_VER package.json=$PKG_VER __init__=$INIT_VER"
+          test "$PYPROJECT_VER" = "$PKG_VER"
+          test "$PYPROJECT_VER" = "$INIT_VER"
+
       - name: Run unit tests
         run: pytest -v
+
+      - name: Run unit tests without python3-gi
+        run: python3 -c 'import sys; sys.modules["gi"] = None; import pytest; sys.exit(pytest.main(["-v"]))'
+
+      - name: Check built DSH plugin JS syntax
+        if: matrix.python-version == '3.12'
+        run: |
+          if command -v node >/dev/null 2>&1; then
+            node --check packages/dsh-cua-linux/lib/index.js
+            node --check packages/dsh-cua-linux/lib/native-runtime.js
+            node --check packages/dsh-cua-linux/lib/guidance.js
+          fi
 
       - name: Verify wheel build
         run: pip wheel --no-deps --no-build-isolation -w dist .

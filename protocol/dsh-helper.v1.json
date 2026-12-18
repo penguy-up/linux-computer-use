@@ -40,6 +40,340 @@
     "getHeldInputs",
     "releaseHeldInputs"
   ],
+  "x-methods": {
+    "getCapabilities": {
+      "params": { "type": "object" },
+      "result": { "$ref": "#/$defs/CapabilitiesResult" }
+    },
+    "listApps": {
+      "params": { "type": "object" },
+      "result": { "type": "array", "items": { "$ref": "#/$defs/AppSummary" } }
+    },
+    "findApps": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "query": { "type": ["string", "null"] },
+          "maxAppMatches": { "type": "integer", "minimum": 1 }
+        }
+      },
+      "result": { "type": "array", "items": { "$ref": "#/$defs/FindAppSummary" } }
+    },
+    "getApp": {
+      "params": {
+        "type": "object",
+        "properties": { "selector": { "type": "string", "minLength": 1 } },
+        "required": ["selector"]
+      },
+      "result": { "$ref": "#/$defs/AppDetail" }
+    },
+    "launchApp": {
+      "params": {
+        "type": "object",
+        "properties": { "appHandle": { "type": "string", "minLength": 1 } },
+        "required": ["appHandle"]
+      },
+      "result": { "$ref": "#/$defs/LaunchResult" }
+    },
+    "activate": {
+      "params": {
+        "type": "object",
+        "properties": { "appHandle": { "type": "string", "minLength": 1 } },
+        "required": ["appHandle"]
+      },
+      "result": { "$ref": "#/$defs/ActivateResult" }
+    },
+    "show": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "appHandle": { "type": "string", "minLength": 1 },
+          "windowId": { "type": ["string", "null"] }
+        },
+        "required": ["appHandle"]
+      },
+      "result": { "$ref": "#/$defs/ShowResult" }
+    },
+    "listWindows": {
+      "params": {
+        "type": "object",
+        "properties": { "appHandle": { "type": "string", "minLength": 1 } },
+        "required": ["appHandle"]
+      },
+      "result": { "type": "array", "items": { "$ref": "#/$defs/WindowInfo" } }
+    },
+    "getState": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "appHandle": { "type": "string", "minLength": 1 },
+          "windowId": { "type": ["string", "null"] },
+          "includeMenus": { "type": "boolean" },
+          "details": { "type": "boolean" },
+          "showDiff": { "type": "boolean" },
+          "maxElements": { "type": "integer", "minimum": 1 },
+          "maxDepth": { "type": "integer", "minimum": 1 }
+        },
+        "required": ["appHandle"]
+      },
+      "result": { "$ref": "#/$defs/StateResult" }
+    },
+    "listActions": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "appHandle": { "type": "string", "minLength": 1 },
+          "snapshotId": { "type": "string", "minLength": 1 },
+          "elementId": { "type": "string", "minLength": 1 }
+        },
+        "required": ["appHandle", "snapshotId", "elementId"]
+      },
+      "result": { "type": "array", "items": { "type": "string" } }
+    },
+    "getActionSchema": {
+      "params": {
+        "type": "object",
+        "properties": { "action": { "type": "string", "minLength": 1 } },
+        "required": ["action"]
+      },
+      "result": { "$ref": "#/$defs/ActionSchemaResult" }
+    },
+    "performAction": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "appHandle": { "type": "string", "minLength": 1 },
+          "snapshotId": { "type": "string", "minLength": 1 },
+          "elementId": { "type": "string", "minLength": 1 },
+          "action": { "type": "string", "minLength": 1 },
+          "argument": {}
+        },
+        "required": ["appHandle", "snapshotId", "elementId", "action"]
+      },
+      "result": { "$ref": "#/$defs/SemanticActionResult" }
+    },
+    "invoke": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "appHandle": { "type": "string", "minLength": 1 },
+          "snapshotId": { "type": "string", "minLength": 1 },
+          "elementId": { "type": "string", "minLength": 1 }
+        },
+        "required": ["appHandle", "snapshotId", "elementId"]
+      },
+      "result": { "$ref": "#/$defs/SemanticActionResult" }
+    },
+    "toggleMouse": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "appHandle": { "type": "string", "minLength": 1 },
+          "windowId": { "type": "string", "minLength": 1 },
+          "mouseButton": { "type": "string", "minLength": 1 },
+          "direction": { "type": "string", "enum": ["down", "up"] },
+          "useSystemInput": { "type": "boolean" }
+        },
+        "required": ["appHandle", "windowId", "mouseButton", "direction"]
+      },
+      "result": { "$ref": "#/$defs/DispatchResult" }
+    },
+    "mouseMove": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "appHandle": { "type": "string", "minLength": 1 },
+          "windowId": { "type": "string" },
+          "snapshotId": { "type": "string" },
+          "elementId": { "type": "string" },
+          "x": { "type": "number" },
+          "y": { "type": "number" }
+        },
+        "required": ["appHandle"]
+      },
+      "result": { "$ref": "#/$defs/MouseMoveResult" }
+    },
+    "click": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "appHandle": { "type": "string", "minLength": 1 },
+          "windowId": { "type": "string" },
+          "snapshotId": { "type": "string" },
+          "elementId": { "type": "string" },
+          "x": { "type": "number" },
+          "y": { "type": "number" },
+          "mouseButton": { "type": "string" },
+          "clickCount": { "type": "integer", "minimum": 1 },
+          "modifiers": { "type": "array", "items": { "type": "string" } },
+          "holdMs": { "type": "number", "minimum": 0 }
+        },
+        "required": ["appHandle"]
+      },
+      "result": { "$ref": "#/$defs/DispatchResult" }
+    },
+    "setValue": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "appHandle": { "type": "string", "minLength": 1 },
+          "snapshotId": { "type": "string", "minLength": 1 },
+          "elementId": { "type": "string", "minLength": 1 },
+          "value": {}
+        },
+        "required": ["appHandle", "snapshotId", "elementId"]
+      },
+      "result": { "$ref": "#/$defs/SemanticActionResult" }
+    },
+    "selectText": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "appHandle": { "type": "string", "minLength": 1 },
+          "snapshotId": { "type": "string", "minLength": 1 },
+          "elementId": { "type": "string", "minLength": 1 },
+          "text": { "type": "string" },
+          "prefix": { "type": ["string", "null"] },
+          "suffix": { "type": ["string", "null"] },
+          "selectionType": { "type": "string" }
+        },
+        "required": ["appHandle", "snapshotId", "elementId", "text"]
+      },
+      "result": { "$ref": "#/$defs/SemanticActionResult" }
+    },
+    "typeText": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "appHandle": { "type": "string", "minLength": 1 },
+          "windowId": { "type": ["string", "null"] },
+          "text": { "type": "string" }
+        },
+        "required": ["appHandle"]
+      },
+      "result": { "$ref": "#/$defs/DispatchResult" }
+    },
+    "paste": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "appHandle": { "type": "string", "minLength": 1 },
+          "windowId": { "type": ["string", "null"] },
+          "text": { "type": "string" },
+          "maxClipboardBytes": { "type": "integer", "minimum": 1 }
+        },
+        "required": ["appHandle"]
+      },
+      "result": { "$ref": "#/$defs/DispatchResult" }
+    },
+    "pressKey": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "appHandle": { "type": "string", "minLength": 1 },
+          "windowId": { "type": ["string", "null"] },
+          "key": { "type": "string", "minLength": 1 },
+          "modifiers": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["appHandle", "key"]
+      },
+      "result": { "$ref": "#/$defs/DispatchResult" }
+    },
+    "sendKeyEvent": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "appHandle": { "type": "string", "minLength": 1 },
+          "windowId": { "type": ["string", "null"] },
+          "key": { "type": "string", "minLength": 1 },
+          "direction": { "type": "string", "enum": ["down", "up"] },
+          "useSystemInput": { "type": "boolean" }
+        },
+        "required": ["appHandle", "key", "direction"]
+      },
+      "result": { "$ref": "#/$defs/DispatchResult" }
+    },
+    "scroll": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "appHandle": { "type": "string", "minLength": 1 },
+          "windowId": { "type": "string", "minLength": 1 },
+          "x": { "type": "number" },
+          "y": { "type": "number" },
+          "deltaLinesX": { "type": "integer" },
+          "deltaLinesY": { "type": "integer" }
+        },
+        "required": ["appHandle", "windowId", "x", "y", "deltaLinesX", "deltaLinesY"]
+      },
+      "result": { "$ref": "#/$defs/DispatchResult" }
+    },
+    "drag": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "appHandle": { "type": "string", "minLength": 1 },
+          "windowId": { "type": "string", "minLength": 1 },
+          "fromX": { "type": "number" },
+          "fromY": { "type": "number" },
+          "toX": { "type": "number" },
+          "toY": { "type": "number" },
+          "mouseButton": { "type": "string" },
+          "modifiers": { "type": "array", "items": { "type": "string" } },
+          "durationMs": { "type": "number", "minimum": 0 },
+          "steps": { "type": "integer", "minimum": 1 }
+        },
+        "required": ["appHandle", "windowId", "fromX", "fromY", "toX", "toY"]
+      },
+      "result": { "$ref": "#/$defs/DispatchResult" }
+    },
+    "screenshot": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "appHandle": { "type": "string", "minLength": 1 },
+          "windowId": { "type": "string", "minLength": 1 }
+        },
+        "required": ["appHandle", "windowId"]
+      },
+      "result": { "$ref": "#/$defs/ScreenshotResult" }
+    },
+    "permissionStatus": {
+      "params": { "type": "object" },
+      "result": { "$ref": "#/$defs/PermissionStatusResult" }
+    },
+    "applicationIcons": {
+      "params": {
+        "type": "object",
+        "properties": { "paths": { "type": "array", "items": { "type": "string" } } }
+      },
+      "result": { "type": "object" }
+    },
+    "requestPermission": {
+      "params": { "type": "object" },
+      "result": {
+        "type": "object",
+        "properties": { "granted": { "type": "boolean" } },
+        "required": ["granted"]
+      }
+    },
+    "openPermissionSettings": {
+      "params": { "type": "object" },
+      "result": {
+        "type": "object",
+        "properties": { "opened": { "type": "boolean" } },
+        "required": ["opened"]
+      }
+    },
+    "getHeldInputs": {
+      "params": { "type": "object" },
+      "result": { "type": "array", "items": { "$ref": "#/$defs/HeldInput" } }
+    },
+    "releaseHeldInputs": {
+      "params": { "type": "object" },
+      "result": { "type": "array", "items": { "$ref": "#/$defs/HeldInput" } }
+    }
+  },
   "$defs": {
     "RequestFrame": {
       "type": "object",
@@ -165,6 +499,228 @@
       "type": "string",
       "description": "Origin/trust classification reported in listWindows/getState window.boundsSource.",
       "enum": ["atspi", "cached", "atspi-suspect", "pixel-size", "desktop"]
+    },
+    "Bounds": {
+      "type": "object",
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "width": { "type": "number", "minimum": 0 },
+        "height": { "type": "number", "minimum": 0 }
+      },
+      "required": ["x", "y", "width", "height"]
+    },
+    "WindowInfo": {
+      "type": "object",
+      "properties": {
+        "windowId": { "type": "string", "minLength": 1 },
+        "appName": { "type": "string" },
+        "title": { "type": "string" },
+        "bounds": { "$ref": "#/$defs/Bounds" },
+        "boundsSource": { "$ref": "#/$defs/WindowBoundsSource" },
+        "isOnScreen": { "type": "boolean" },
+        "onCurrentSpace": { "type": "boolean" }
+      },
+      "required": ["windowId", "appName", "title", "bounds", "boundsSource", "isOnScreen", "onCurrentSpace"]
+    },
+    "AppSummary": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "identity": { "type": "string" },
+        "name": { "type": "string", "minLength": 1 },
+        "bundleId": { "type": ["string", "null"] },
+        "pid": { "type": ["integer", "null"] },
+        "isRunning": { "type": "boolean" }
+      },
+      "required": ["id", "identity", "name", "isRunning"]
+    },
+    "FindAppSummary": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "identity": { "type": "string" },
+        "name": { "type": "string", "minLength": 1 },
+        "displayName": { "type": "string", "minLength": 1 },
+        "bundleId": { "type": ["string", "null"] },
+        "pid": { "type": ["integer", "null"] },
+        "isRunning": { "type": "boolean" }
+      },
+      "required": ["id", "identity", "name", "displayName", "isRunning"]
+    },
+    "AppDetail": {
+      "type": "object",
+      "properties": {
+        "appHandle": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "running": { "type": "boolean" },
+        "bundleId": { "type": "string" },
+        "applicationIcon": { "type": "string" },
+        "authorization": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "name": { "type": "string" },
+            "executablePath": { "type": "string" },
+            "iconPath": { "type": "string" },
+            "attributes": { "type": "object" }
+          },
+          "required": ["id", "name"]
+        }
+      },
+      "required": ["appHandle", "name", "running", "authorization"]
+    },
+    "LaunchResult": {
+      "type": "object",
+      "properties": {
+        "appHandle": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "running": { "type": "boolean" },
+        "bundleId": { "type": "string" }
+      },
+      "required": ["appHandle", "name", "running"]
+    },
+    "ActivateResult": {
+      "type": "object",
+      "properties": {
+        "dispatched": { "type": "boolean" },
+        "foregroundChanged": { "type": "boolean" },
+        "windowId": { "type": "string" }
+      },
+      "required": ["dispatched", "foregroundChanged"]
+    },
+    "ShowResult": {
+      "type": "object",
+      "properties": {
+        "dispatched": { "type": "boolean" },
+        "foregroundChanged": { "type": "boolean" },
+        "windowId": { "type": ["string", "null"] }
+      },
+      "required": ["dispatched", "foregroundChanged", "windowId"]
+    },
+    "DispatchResult": {
+      "type": "object",
+      "properties": {
+        "dispatched": { "type": "boolean" },
+        "foregroundChanged": { "type": "boolean" }
+      },
+      "required": ["dispatched", "foregroundChanged"]
+    },
+    "MouseMoveResult": {
+      "type": "object",
+      "properties": {
+        "dispatched": { "type": "boolean" },
+        "hoverRoute": { "type": "string" },
+        "systemPointerMoved": { "type": "boolean" },
+        "foregroundChanged": { "type": "boolean" }
+      },
+      "required": ["dispatched", "hoverRoute", "systemPointerMoved", "foregroundChanged"]
+    },
+    "SemanticActionResult": {
+      "type": "object",
+      "properties": {
+        "dispatched": { "type": "boolean" }
+      },
+      "required": ["dispatched"]
+    },
+    "HeldInput": {
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "enum": ["key", "mouse"] },
+        "appHandle": { "type": "string" },
+        "windowId": { "type": ["string", "null"] },
+        "key": { "type": "string" },
+        "mouseButton": { "type": "string" },
+        "mode": { "type": "string" }
+      },
+      "required": ["kind", "appHandle", "mode"]
+    },
+    "ScreenshotResult": {
+      "type": "object",
+      "properties": {
+        "mimeType": { "const": "image/png" },
+        "data": { "type": "string", "minLength": 1 },
+        "pixelWidth": { "type": "integer", "minimum": 1 },
+        "pixelHeight": { "type": "integer", "minimum": 1 },
+        "windowId": { "type": "string", "minLength": 1 },
+        "bounds": { "$ref": "#/$defs/Bounds" },
+        "coordinateSpace": { "const": "window-pixels" }
+      },
+      "required": ["mimeType", "data", "pixelWidth", "pixelHeight", "windowId", "bounds", "coordinateSpace"]
+    },
+    "StateResult": {
+      "type": "object",
+      "properties": {
+        "appHandle": { "type": "string", "minLength": 1 },
+        "windowId": { "type": ["string", "null"] },
+        "focusedWindowId": { "type": ["string", "null"] },
+        "snapshotId": { "type": "string", "minLength": 1 },
+        "tree": { "type": "string" },
+        "windows": { "type": "array", "items": { "$ref": "#/$defs/WindowInfo" } },
+        "truncated": { "type": "boolean" },
+        "hasUnreadableElements": { "type": "boolean" }
+      },
+      "required": ["appHandle", "windowId", "focusedWindowId", "snapshotId", "tree", "windows", "truncated"]
+    },
+    "CapabilitiesResult": {
+      "type": "object",
+      "properties": {
+        "platform": { "const": "linux" },
+        "permissions": {
+          "type": "object",
+          "properties": {
+            "accessibility": { "type": "boolean" },
+            "screenRecording": { "type": "boolean" }
+          },
+          "required": ["accessibility", "screenRecording"]
+        },
+        "appLevelAccessibility": { "type": "boolean" },
+        "systemInput": { "type": "boolean" },
+        "keyboard": { "type": "array", "items": { "type": "string" } },
+        "sessionLocked": { "type": "boolean" },
+        "methods": { "type": "array", "items": { "type": "string" } },
+        "coordinateSpace": { "type": "string" },
+        "browser": { "type": "boolean" }
+      },
+      "required": [
+        "platform",
+        "permissions",
+        "appLevelAccessibility",
+        "systemInput",
+        "keyboard",
+        "sessionLocked",
+        "methods",
+        "coordinateSpace",
+        "browser"
+      ]
+    },
+    "PermissionStatusResult": {
+      "type": "object",
+      "properties": {
+        "platform": { "type": "string" },
+        "sessionLocked": { "type": "boolean" },
+        "captureAvailable": { "type": "boolean" },
+        "elevated": { "type": "boolean" },
+        "helper": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" },
+            "path": { "type": "string" }
+          },
+          "required": ["name", "path"]
+        }
+      },
+      "required": ["platform", "sessionLocked", "captureAvailable", "elevated", "helper"]
+    },
+    "ActionSchemaResult": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "object" },
+        "properties": { "type": "object" },
+        "required": { "type": "array", "items": { "type": "string" } },
+        "additionalProperties": { "type": "boolean" }
+      },
+      "required": ["type", "properties", "required"]
     }
   }
 }

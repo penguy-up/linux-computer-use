@@ -147,6 +147,35 @@ class TestWaylandSessionMonitorEvents:
         mon._apply_event(12, 1, struct.pack("<I", 1))      # late drag_dropped while _user_dragging was False
         assert mon.get_activity_state()["last_activity_ts"] == 50.0
 
+    def test_wheel_events_are_discrete_pulses_and_never_stick_active(self):
+        now = [10.0]
+        mon = WaylandSessionMonitor(clock=lambda: now[0])
+        mon._connected = True
+        mon._has_active_notify = True
+        mon._active_notifier_id = 12
+
+        # Positive wheel angle delta (reason=1, state=1) must NOT set active=True
+        mon._apply_event(12, 0, struct.pack("<II", 1, 1))
+        st1 = mon.get_activity_state()
+        assert st1["active"] is False
+        assert st1["source"] == "wheel"
+        assert st1["last_activity_ts"] == 10.0
+
+        # Consecutive positive wheel event refreshes timestamp without sticking active
+        now[0] = 11.25
+        mon._apply_event(12, 0, struct.pack("<II", 1, 1))
+        st2 = mon.get_activity_state()
+        assert st2["active"] is False
+        assert st2["last_activity_ts"] == 11.25
+
+        # Negative wheel angle delta (reason=1, state=0) also refreshes timestamp
+        now[0] = 12.5
+        mon._apply_event(12, 0, struct.pack("<II", 1, 0))
+        st3 = mon.get_activity_state()
+        assert st3["active"] is False
+        assert st3["source"] == "wheel"
+        assert st3["last_activity_ts"] == 12.5
+
     def test_output_enter_before_wl_output_name_resolves_dynamically(self):
         mon = WaylandSessionMonitor()
         mon._connected = True
