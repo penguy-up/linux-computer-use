@@ -16,6 +16,7 @@ from deepin_computer_use.dsh_helper.errors import HelperError
 from deepin_computer_use.dsh_helper.server import CuaHelperServer
 from deepin_computer_use.proc_identity import (
     is_password_role,
+    is_session_locked,
     matches_process_identity,
     read_process_start_time,
 )
@@ -304,3 +305,57 @@ class TestPasswordMasking:
             )
         assert "atspi_ms" in timings and timings["atspi_ms"] >= 0.0
         assert "ocr_ms" in timings and timings["ocr_ms"] >= 0.0
+
+
+class TestSessionLocked:
+    def test_is_session_locked_busctl_and_loginctl_fallback(self, monkeypatch):
+        from types import SimpleNamespace
+
+        with patch(
+            "deepin_computer_use.proc_identity.subprocess.run",
+            return_value=SimpleNamespace(returncode=0, stdout="b true\n", stderr=""),
+        ):
+            assert is_session_locked() is True
+
+        with patch(
+            "deepin_computer_use.proc_identity.subprocess.run",
+            return_value=SimpleNamespace(returncode=0, stdout="b false\n", stderr=""),
+        ):
+            assert is_session_locked() is False
+
+        monkeypatch.setenv("XDG_SESSION_ID", "2")
+        with patch(
+            "deepin_computer_use.proc_identity.subprocess.run",
+            side_effect=[
+                FileNotFoundError("no busctl"),
+                SimpleNamespace(returncode=0, stdout="yes\n", stderr=""),
+            ],
+        ):
+            assert is_session_locked() is True
+
+        with patch(
+            "deepin_computer_use.proc_identity.subprocess.run",
+            side_effect=[
+                FileNotFoundError("no busctl"),
+                SimpleNamespace(returncode=0, stdout="no\n", stderr=""),
+            ],
+        ):
+            assert is_session_locked() is False
+
+        with patch(
+            "deepin_computer_use.proc_identity.subprocess.run",
+            side_effect=FileNotFoundError("missing"),
+        ):
+            assert is_session_locked() is False
+
+    def test_helper_reports_session_locked_and_blocks_input(self):
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        with patch("deepin_computer_use.dsh_helper.server.is_session_locked", return_value=True):
+            caps = srv._handle_get_capabilities("r1", {}, False)
+            perm = srv._handle_permission_status("r2", {}, False)
+            assert caps["sessionLocked"] is True
+            assert perm["sessionLocked"] is True
+
+            with pytest.raises(HelperError) as exc:
+                srv._wait_for_input_gap()
+            assert exc.value.code == "SESSION_LOCKED"

@@ -17,7 +17,7 @@ from ..config import wayland_env
 from ..input.keyboard import send_key_event
 from ..input.kill_switch import KillSwitchMonitor
 from ..input.pointer import mouse_down, mouse_up
-from ..proc_identity import matches_process_identity, read_process_start_time
+from ..proc_identity import is_session_locked, matches_process_identity, read_process_start_time
 from ..screenshot import capture_screenshot_raw
 from ..wayland.capture import capture_output_image, capture_window_image, is_window_copy_capture_safe
 from ..wayland.outputs import get_displays
@@ -253,7 +253,12 @@ class CuaHelperServer:
         if self._monitor is not None:
             self._monitor.mark_agent_input(duration_s)
 
+    def _assert_session_unlocked(self) -> None:
+        if is_session_locked():
+            raise HelperError("SESSION_LOCKED", "Desktop session is locked; refusing input dispatch")
+
     def _wait_for_input_gap(self) -> None:
+        self._assert_session_unlocked()
         if self._input_gap_ms <= 0:
             return
         if self._monitor is None or not self._monitor.is_connected or not self._monitor.has_active_notify:
@@ -377,8 +382,7 @@ class CuaHelperServer:
         out: List[Dict[str, Any]] = []
         for wid, w in self._assign_stable_window_ids(raw_windows):
             bounds, source = self._resolve_window_bounds_cached(rec, wid, w)
-            states = w.get("states") or []
-            minimized = bool(w.get("minimized")) or ("minimized" in states)
+            minimized = self._is_window_minimized(w)
             out.append(
                 {
                     "windowId": wid,
@@ -403,6 +407,10 @@ class CuaHelperServer:
     @staticmethod
     def _is_window_activated(w: Dict[str, Any]) -> bool:
         return bool(w.get("activated")) or ("activated" in (w.get("states") or []))
+
+    @staticmethod
+    def _is_window_minimized(w: Dict[str, Any]) -> bool:
+        return bool(w.get("minimized")) or ("minimized" in (w.get("states") or []))
 
     @staticmethod
     def _is_window_maximized_or_fullscreen(w: Dict[str, Any]) -> bool:
@@ -547,12 +555,30 @@ class CuaHelperServer:
 
     def _resolve_window_for_pointer(self, rec: AppRecord, window_id: str) -> Tuple[Dict[str, Any], Dict[str, float]]:
         raw_win, bounds, source = self._resolve_window(rec, window_id)
+        if self._is_window_minimized(raw_win):
+            raise HelperError(
+                "WINDOW_MINIMIZED",
+                f"Window '{window_id}' is minimized (not on screen); call window.show() before pointer input",
+            )
         if source == "atspi-suspect":
             raise HelperError(
                 "WINDOW_CHANGED",
                 f"Window '{window_id}' global position is unreliable (AT-SPI reported frame-relative bounds and no trusted bounds are cached); move or maximize the window, re-observe, and retry",
             )
         return raw_win, bounds
+
+    @staticmethod
+    def _focus_target_window(target: Dict[str, Any], fallback: str = "") -> bool:
+        """Focus a toplevel using stable cross-connection selectors (title/app_id/process_name)."""
+        candidates: List[str] = []
+        for raw in (target.get("title"), target.get("app_id"), target.get("process_name"), fallback):
+            s = str(raw or "").strip()
+            if s and s not in candidates:
+                candidates.append(s)
+        for sel in candidates:
+            if focus_window(sel):
+                return True
+        return False
 
     def _ensure_window_focus_for_keyboard(self, rec: AppRecord, window_id: Optional[str]) -> bool:
         raw_wins = self._match_app_windows(rec)
@@ -571,11 +597,9 @@ class CuaHelperServer:
             target = raw_wins[0]
         if self._is_window_activated(target):
             return False
-        focus_target = str(target.get("identifier") or target.get("app_id") or target.get("title") or "")
-        if not focus_target:
-            return False
         before_tok = self._get_active_window_token()
-        focus_window(focus_target)
+        if not self._focus_target_window(target, fallback=rec.name):
+            return False
         return self._detect_foreground_changed(before_tok, settle_s=0.05)
 
     def _handle_request(self, req_id: str, method: str, params: Dict[str, Any], prepare_flag: bool) -> Any:
@@ -594,7 +618,7 @@ class CuaHelperServer:
             "appLevelAccessibility": True,
             "systemInput": True,
             "keyboard": ["app", "window"],
-            "sessionLocked": False,
+            "sessionLocked": is_session_locked(),
             "methods": list(_ALL_METHODS),
             "coordinateSpace": "screenshot-pixels",
             "browser": False,
@@ -605,7 +629,7 @@ class CuaHelperServer:
         return {
             # @deepseek-ai/dsh-cua@0.3.0-rc.4 (lib/index.js systemPermissions) still validates z.discriminatedUnion("platform", ["darwin", "windows"])
             "platform": "windows",
-            "sessionLocked": False,
+            "sessionLocked": is_session_locked(),
             "captureAvailable": screen_ok,
             "elevated": os.geteuid() == 0,
             "helper": {
@@ -646,7 +670,10 @@ class CuaHelperServer:
 
     def _handle_launch_app(self, req_id: str, params: Dict[str, Any], prepare_flag: bool) -> Any:
         rec = self._get_app_record(str(params["appHandle"]))
-        return launch_app_record(rec)
+        before_tok = self._get_active_window_token()
+        res = launch_app_record(rec)
+        res["foregroundChanged"] = self._detect_foreground_changed(before_tok, settle_s=0.05)
+        return res
 
     def _handle_activate(self, req_id: str, params: Dict[str, Any], prepare_flag: bool) -> Any:
         rec = self._get_app_record(str(params["appHandle"]))
@@ -654,13 +681,23 @@ class CuaHelperServer:
         raw_wins = self._match_app_windows(rec)
         if not raw_wins:
             return {"dispatched": False, "foregroundChanged": False}
-        already_front = any(self._is_window_activated(w) for w in raw_wins)
+        already_front = any(
+            self._is_window_activated(w) and not self._is_window_minimized(w) for w in raw_wins
+        )
         assigned = self._assign_stable_window_ids(raw_wins)
         wid, target = assigned[0]
-        ok = focus_window(str(target.get("identifier") or target.get("app_id") or rec.name))
+        if already_front:
+            return {
+                "dispatched": False,
+                "foregroundChanged": False,
+                "windowId": wid,
+            }
+        before_tok = self._get_active_window_token()
+        ok = self._focus_target_window(target, fallback=rec.name)
+        fg_changed = self._detect_foreground_changed(before_tok, settle_s=0.05) if ok else False
         return {
-            "dispatched": bool(ok) and not already_front,
-            "foregroundChanged": bool(ok) and not already_front,
+            "dispatched": bool(ok),
+            "foregroundChanged": fg_changed,
             "windowId": wid,
         }
 
@@ -679,7 +716,7 @@ class CuaHelperServer:
                     wid, target = cand_wid, w
                     break
         before_tok = self._get_active_window_token()
-        ok = focus_window(str(target.get("identifier") or target.get("app_id") or rec.name))
+        ok = self._focus_target_window(target, fallback=rec.name)
         fg_changed = self._detect_foreground_changed(before_tok, settle_s=0.05) if ok else False
         return {
             "dispatched": bool(ok),
@@ -772,26 +809,36 @@ class CuaHelperServer:
         return self._snapshots.get_action_schema(str(params["action"]))
 
     def _handle_invoke(self, req_id: str, params: Dict[str, Any], prepare_flag: bool) -> Any:
-        return self._snapshots.invoke(
+        before_tok = self._get_active_window_token()
+        res = self._snapshots.invoke(
             str(params["appHandle"]), str(params["snapshotId"]), str(params["elementId"])
         )
+        res["foregroundChanged"] = self._detect_foreground_changed(before_tok, settle_s=0.05)
+        return res
 
     def _handle_perform_action(self, req_id: str, params: Dict[str, Any], prepare_flag: bool) -> Any:
-        return self._snapshots.perform_action(
+        before_tok = self._get_active_window_token()
+        res = self._snapshots.perform_action(
             str(params["appHandle"]),
             str(params["snapshotId"]),
             str(params["elementId"]),
             str(params["action"]),
             params.get("argument"),
         )
+        res["foregroundChanged"] = self._detect_foreground_changed(before_tok, settle_s=0.05)
+        return res
 
     def _handle_set_value(self, req_id: str, params: Dict[str, Any], prepare_flag: bool) -> Any:
-        return self._snapshots.set_value(
+        before_tok = self._get_active_window_token()
+        res = self._snapshots.set_value(
             str(params["appHandle"]), str(params["snapshotId"]), str(params["elementId"]), params.get("value")
         )
+        res["foregroundChanged"] = self._detect_foreground_changed(before_tok, settle_s=0.05)
+        return res
 
     def _handle_select_text(self, req_id: str, params: Dict[str, Any], prepare_flag: bool) -> Any:
-        return self._snapshots.select_text(
+        before_tok = self._get_active_window_token()
+        res = self._snapshots.select_text(
             str(params["appHandle"]),
             str(params["snapshotId"]),
             str(params["elementId"]),
@@ -800,12 +847,19 @@ class CuaHelperServer:
             suffix=params.get("suffix"),
             selection_type=str(params.get("selectionType") or "text"),
         )
+        res["foregroundChanged"] = self._detect_foreground_changed(before_tok, settle_s=0.05)
+        return res
 
     def _handle_screenshot(self, req_id: str, params: Dict[str, Any], prepare_flag: bool) -> Any:
         t0 = time.monotonic()
         rec = self._get_app_record(str(params["appHandle"]))
         wid = str(params["windowId"])
         raw_win, bounds, _bounds_source = self._resolve_window(rec, wid)
+        if self._is_window_minimized(raw_win):
+            raise HelperError(
+                "WINDOW_MINIMIZED",
+                f"Window '{wid}' is minimized; call window.show() before screenshot",
+            )
 
         img = None
         target_win = str(raw_win.get("title") or raw_win.get("app_id") or "")
@@ -818,13 +872,6 @@ class CuaHelperServer:
                 capture_err = exc
 
         if img is None:
-            states = raw_win.get("states") or []
-            is_minimized = bool(raw_win.get("minimized")) or ("minimized" in states)
-            if is_minimized:
-                raise HelperError(
-                    "WINDOW_MINIMIZED",
-                    f"Window '{wid}' is minimized; call window.show() before screenshot",
-                )
             if _bounds_source == "atspi-suspect":
                 raise HelperError(
                     "WINDOW_CHANGED",
@@ -886,6 +933,13 @@ class CuaHelperServer:
             win_bounds: Optional[Dict[str, float]] = None
             if wid:
                 _, win_bounds = self._resolve_window_for_pointer(rec, str(wid))
+            else:
+                raw_wins = self._match_app_windows(rec)
+                if raw_wins and all(self._is_window_minimized(w) for w in raw_wins):
+                    raise HelperError(
+                        "WINDOW_MINIMIZED",
+                        f"All windows for '{rec.name}' are minimized; call window.show() before pointer input",
+                    )
             gx_f, gy_f = self._snapshots.get_element_center(
                 rec.app_handle, snap_id, elem_id, window_bounds=win_bounds
             )
@@ -939,6 +993,13 @@ class CuaHelperServer:
             win_bounds = None
             if wid:
                 _, win_bounds = self._resolve_window_for_pointer(rec, str(wid))
+            else:
+                raw_wins = self._match_app_windows(rec)
+                if raw_wins and all(self._is_window_minimized(w) for w in raw_wins):
+                    raise HelperError(
+                        "WINDOW_MINIMIZED",
+                        f"All windows for '{rec.name}' are minimized; call window.show() before pointer input",
+                    )
             gx_f, gy_f = self._snapshots.get_element_center(
                 rec.app_handle, snap_id, elem_id, window_bounds=win_bounds
             )
@@ -989,9 +1050,14 @@ class CuaHelperServer:
         rec = self._get_app_record(str(params["appHandle"]))
         self._wait_for_input_gap()
         wid = str(params["windowId"])
-        _, _, _bounds_source = self._resolve_window(rec, wid)
+        raw_win, _, _bounds_source = self._resolve_window(rec, wid)
         button = str(params["mouseButton"])
         direction = str(params["direction"])
+        if direction == "down" and self._is_window_minimized(raw_win):
+            raise HelperError(
+                "WINDOW_MINIMIZED",
+                f"Window '{wid}' is minimized (not on screen); call window.show() before pointer input",
+            )
         mode = "system" if params.get("useSystemInput") else "window"
         before_tok = self._get_active_window_token()
         self._mark_agent_input(0.25)

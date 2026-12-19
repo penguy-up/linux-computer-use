@@ -74,6 +74,23 @@ def test_get_screen_size_fallback_uses_zero_temp_files(monkeypatch):
     assert len(created_paths) == 0
 
 
+def test_capture_screenshot_raw_prefers_native_wayland_capture(monkeypatch):
+    from PIL import Image
+
+    img = Image.new("RGBA", (640, 360), (10, 20, 30, 255))
+
+    def fail_subprocess(*args, **kwargs):
+        raise AssertionError("subprocess.run must not be called when native capture succeeds")
+
+    monkeypatch.setattr(screenshot, "capture_output_image", lambda **kwargs: (img, {"capture_backend": "ext"}))
+    monkeypatch.setattr(screenshot.subprocess, "run", fail_subprocess)
+
+    data, mime, w, h = screenshot.capture_screenshot_raw(output_format="jpeg", quality=80)
+    assert mime == "image/jpeg"
+    assert (w, h) == (640, 360)
+    assert data[:2] == b"\xff\xd8"
+
+
 def test_capture_screenshot_raw_uses_grim_stdout_pipe_with_zero_temp_files(monkeypatch):
     created_paths = []
     real_ntf = screenshot.tempfile.NamedTemporaryFile
@@ -88,6 +105,10 @@ def test_capture_screenshot_raw_uses_grim_stdout_pipe_with_zero_temp_files(monke
         assert cmd[-1] == "-"
         return SimpleNamespace(returncode=0, stdout=png_bytes, stderr=b"")
 
+    def no_wayland(**kwargs):
+        raise RuntimeError("no wayland")
+
+    monkeypatch.setattr(screenshot, "capture_output_image", no_wayland)
     monkeypatch.setattr(screenshot.tempfile, "NamedTemporaryFile", tracking_ntf)
     monkeypatch.setattr(screenshot.subprocess, "run", fake_run)
 
@@ -116,6 +137,10 @@ def test_capture_screenshot_raw_dsr_fallback_cleans_temp_file(monkeypatch):
             return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
         return SimpleNamespace(returncode=1, stdout=b"", stderr=b"grim failed")
 
+    def no_wayland(**kwargs):
+        raise RuntimeError("no wayland")
+
+    monkeypatch.setattr(screenshot, "capture_output_image", no_wayland)
     monkeypatch.setattr(screenshot.tempfile, "NamedTemporaryFile", tracking_ntf)
     monkeypatch.setattr(screenshot.subprocess, "run", fake_run)
 

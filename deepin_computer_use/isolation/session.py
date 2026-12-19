@@ -88,6 +88,10 @@ def build_bwrap_command(
         wayland_display,
         "--unsetenv",
         "DISPLAY",
+        "--unsetenv",
+        "XAUTHORITY",
+        "--unsetenv",
+        "DBUS_SESSION_BUS_ADDRESS",
     ]
     for wdir in writable_dirs or []:
         if wdir and os.path.exists(wdir):
@@ -277,7 +281,7 @@ def create_isolated_desktop(
     }
     _ISOLATED_DESKTOPS[desktop_id] = info
 
-    return {
+    result: Dict[str, Any] = {
         "success": True,
         "desktop_id": desktop_id,
         "name": desktop_id,
@@ -291,6 +295,13 @@ def create_isolated_desktop(
         "protocols": proto_caps,
         "status": "running",
     }
+    if not proto_caps["virtual_pointer"]:
+        result["note"] = (
+            "zwlr_virtual_pointer_manager_v1 is unavailable on this headless compositor "
+            "(keyboard, screenshot, clipboard, and window management work natively; "
+            "install 'labwc' or 'sway' for full isolated virtual pointer support)."
+        )
+    return result
 
 
 def list_isolated_desktops() -> List[Dict[str, Any]]:
@@ -436,6 +447,7 @@ def launch_isolated_app(
     sandbox: bool = False,
     sandbox_share_net: bool = True,
     sandbox_writable_dirs: Optional[List[str]] = None,
+    startup_check_s: float = 0.25,
 ) -> Dict[str, Any]:
     """Launch an application in a detached session, optionally inside an isolated desktop and bwrap sandbox."""
     try:
@@ -468,6 +480,12 @@ def launch_isolated_app(
         env["XDG_RUNTIME_DIR"] = target_runtime_dir
         env["WAYLAND_DISPLAY"] = desk_info["wayland_display"]
         env.pop("DISPLAY", None)
+        env.pop("XAUTHORITY", None)
+        env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+        env["QT_QPA_PLATFORM"] = "wayland"
+        env["GDK_BACKEND"] = "wayland"
+        env["XDG_SESSION_TYPE"] = "wayland"
+        env["ELECTRON_OZONE_PLATFORM_HINT"] = "wayland"
     elif isolated_display:
         if os.path.isabs(isolated_display):
             target_runtime_dir = os.path.dirname(isolated_display)
@@ -475,6 +493,12 @@ def launch_isolated_app(
             env["XDG_RUNTIME_DIR"] = target_runtime_dir
             env["WAYLAND_DISPLAY"] = os.path.basename(isolated_display)
             env.pop("DISPLAY", None)
+            env.pop("XAUTHORITY", None)
+            env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+            env["QT_QPA_PLATFORM"] = "wayland"
+            env["GDK_BACKEND"] = "wayland"
+            env["XDG_SESSION_TYPE"] = "wayland"
+            env["ELECTRON_OZONE_PLATFORM_HINT"] = "wayland"
         else:
             env["WAYLAND_DISPLAY"] = isolated_display
 
@@ -498,12 +522,17 @@ def launch_isolated_app(
                 stop_isolated_desktop(auto_created_desktop_id)
             return {"success": False, "error": str(e)}
 
+    stderr_log_path: Optional[str] = None
+    stderr_handle = None
     try:
+        if target_runtime_dir and os.path.isdir(target_runtime_dir):
+            stderr_log_path = os.path.join(target_runtime_dir, f"app-{uuid.uuid4().hex[:8]}.stderr.log")
+            stderr_handle = open(stderr_log_path, "w+b")
         proc = subprocess.Popen(
             launch_args,
             env=env,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=stderr_handle if stderr_handle is not None else subprocess.DEVNULL,
             stdin=subprocess.DEVNULL,
             start_new_session=True,
         )
@@ -515,6 +544,37 @@ def launch_isolated_app(
             "success": False,
             "error": str(e),
         }
+    finally:
+        if stderr_handle is not None:
+            try:
+                stderr_handle.close()
+            except Exception:
+                pass
+
+    rc = proc.poll()
+    if rc is None and startup_check_s > 0:
+        time.sleep(min(float(startup_check_s), 1.0))
+        rc = proc.poll()
+
+    if rc is not None:
+        stderr_tail = ""
+        if stderr_log_path and os.path.exists(stderr_log_path):
+            try:
+                with open(stderr_log_path, "r", encoding="utf-8", errors="replace") as f:
+                    lines = f.read().splitlines()
+                stderr_tail = "\n".join(lines[-10:])[-800:].strip()
+            except Exception:
+                pass
+        if auto_created_desktop_id:
+            stop_isolated_desktop(auto_created_desktop_id)
+        res_err: Dict[str, Any] = {
+            "success": False,
+            "error": f"Isolated app '{command}' exited prematurely with code {rc}",
+            "exit_code": rc,
+        }
+        if stderr_tail:
+            res_err["stderr"] = stderr_tail
+        return res_err
 
     info = {
         "pid": proc.pid,

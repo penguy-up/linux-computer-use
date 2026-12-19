@@ -339,18 +339,30 @@ class WaylandVirtualKeyboard:
         code, needs_shift = resolved
 
         mod_mask = 0
+        mod_codes: List[int] = []
         for m in modifiers:
             if m not in MODIFIER_BITS:
                 return False
             mod_mask |= MODIFIER_BITS[m]
+            if m in _EVDEV_SPECIAL_KEYS:
+                mc = _EVDEV_SPECIAL_KEYS[m][0]
+                if mc not in mod_codes:
+                    mod_codes.append(mc)
         if needs_shift:
             mod_mask |= MODIFIER_BITS["shift"]
+            shift_code = _EVDEV_SPECIAL_KEYS["shift"][0]
+            if shift_code not in mod_codes:
+                mod_codes.append(shift_code)
 
         with self._lock:
             try:
                 self._ensure_connected()
                 assert self._conn is not None and self._vk_id is not None
                 if mod_mask:
+                    # Send physical modifier key-down events alongside modifiers() mask
+                    # so Chromium/Ozone-Wayland clients recognize the active modifier state.
+                    for mc in mod_codes:
+                        self._conn.send_msg(self._vk_id, 1, struct.pack("<III", self._ts_ms(), mc, 1))
                     # modifiers(mods_depressed, mods_latched, mods_locked, group) op=2
                     self._conn.send_msg(self._vk_id, 2, struct.pack("<IIII", mod_mask, 0, 0, 0))
                     self._conn.roundtrip()
@@ -362,6 +374,8 @@ class WaylandVirtualKeyboard:
                 ts_up = max(ts_down + 1, self._ts_ms())
                 self._conn.send_msg(self._vk_id, 1, struct.pack("<III", ts_up, code, 0))
                 if mod_mask:
+                    for mc in reversed(mod_codes):
+                        self._conn.send_msg(self._vk_id, 1, struct.pack("<III", max(ts_up, self._ts_ms()), mc, 0))
                     self._conn.send_msg(self._vk_id, 2, struct.pack("<IIII", 0, 0, 0, 0))
                 self._conn.roundtrip()
                 return True

@@ -379,6 +379,12 @@ def doctor_report() -> Dict[str, Any]:
         }
         if not avail:
             iso_check["recommendation"] = "Install labwc, sway, or weston for isolated headless virtual desktops."
+        elif iso.get("preferred_backend") == "treeland":
+            iso_check["recommendation"] = (
+                "Headless treeland supports keyboard, capture, clipboard, and window management, "
+                "but lacks zwlr_virtual_pointer_manager_v1; install 'labwc' or 'sway' for full "
+                "isolated mouse pointer support."
+            )
         checks.append(iso_check)
     except Exception as iso_exc:
         checks.append({

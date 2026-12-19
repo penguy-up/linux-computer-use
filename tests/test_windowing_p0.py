@@ -38,7 +38,7 @@ def test_open_app_focuses_existing_window(monkeypatch):
     res = launcher.open_app("WeChatAppEx")
     assert res["success"] is True
     assert res["action"] == "focused_existing"
-    assert focused == ["495"]
+    assert focused == ["创座TRON"]
 
 
 def test_open_app_wakes_dock_app(monkeypatch):
@@ -153,7 +153,7 @@ def test_open_app_launches_via_application_manager(monkeypatch):
     assert res["action"] == "launched_am"
     assert res["app_id"] == "wechat"
     assert res["window"] == win
-    assert focused == ["500"]
+    assert focused == ["微信"]
 
 
 def test_xdg_desktop_precedence_and_id_masking(tmp_path, monkeypatch):
@@ -254,3 +254,30 @@ def test_doctor_report_dmabuf_warn_and_pass(monkeypatch):
     cap_chk2 = next(c for c in pass_rep["checks"] if "Background Window Capture" in c["component"])
     assert cap_chk2["status"] == "PASS"
     assert "/dev/dri/renderD128" in cap_chk2["detail"]
+
+
+def test_poll_for_window_waits_for_metadata(monkeypatch):
+    from deepin_computer_use.windowing import launcher
+
+    snapshots = [
+        [{"identifier": 1, "app_id": "org.deepin.dde.control-center", "title": "", "pid": None}],
+        [{"identifier": 1, "app_id": "org.deepin.dde.control-center", "title": "控制中心", "pid": 1234}],
+    ]
+    calls = [0]
+    focused = []
+
+    def fake_list():
+        idx = min(calls[0], len(snapshots) - 1)
+        calls[0] += 1
+        return snapshots[idx]
+
+    monkeypatch.setattr(launcher, "list_windows", fake_list)
+    monkeypatch.setattr(launcher, "_focus_matched_window", lambda w: focused.append(w))
+    monkeypatch.setattr(launcher.time, "sleep", lambda _: None)
+
+    win = launcher._poll_for_window(["org.deepin.dde.control-center"], timeout_s=3.0)
+    assert win is not None
+    assert win["title"] == "控制中心"
+    assert win["pid"] == 1234
+    assert calls[0] == 2
+    assert len(focused) == 1

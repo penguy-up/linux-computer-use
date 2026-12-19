@@ -659,7 +659,12 @@ async def handle_get_keyboard_state(server: Any, args: Dict[str, Any], deps: Any
 
 
 async def handle_find_text(server: Any, args: Dict[str, Any], deps: Any) -> Dict[str, Any]:
-    extra = {"active_window_only": True} if bool(args.get("active_window_only", False)) else {}
+    sock = server._resolve_socket(args)
+    extra: Dict[str, Any] = {}
+    if bool(args.get("active_window_only", False)):
+        extra["active_window_only"] = True
+    if sock:
+        extra["socket_path"] = sock
     matches = await asyncio.to_thread(
         deps.find_text_on_screen,
         args["query"],
@@ -677,6 +682,7 @@ async def handle_find_text(server: Any, args: Dict[str, Any], deps: Any) -> Dict
 
 
 async def handle_click_text(server: Any, args: Dict[str, Any], deps: Any) -> Dict[str, Any]:
+    sock = server._resolve_socket(args)
     res = await asyncio.to_thread(
         deps.click_text,
         args["query"],
@@ -687,6 +693,7 @@ async def handle_click_text(server: Any, args: Dict[str, Any], deps: Any) -> Dic
         float(args.get("min_confidence", 0.5)),
         args.get("crop_rect"),
         bool(args.get("restore_cursor", False)),
+        **({"socket_path": sock} if sock else {}),
     )
     content = [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}]
     if res.get("success"):
@@ -698,7 +705,12 @@ async def handle_click_text(server: Any, args: Dict[str, Any], deps: Any) -> Dic
 
 
 async def handle_wait_for_text(server: Any, args: Dict[str, Any], deps: Any) -> Dict[str, Any]:
-    extra = {"active_window_only": True} if bool(args.get("active_window_only", False)) else {}
+    sock = server._resolve_socket(args)
+    extra: Dict[str, Any] = {}
+    if bool(args.get("active_window_only", False)):
+        extra["active_window_only"] = True
+    if sock:
+        extra["socket_path"] = sock
     res = await asyncio.to_thread(
         deps.wait_for_text,
         args["query"],
@@ -712,7 +724,11 @@ async def handle_wait_for_text(server: Any, args: Dict[str, Any], deps: Any) -> 
     )
     content = [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}]
     if res.get("found"):
-        await server._append_wait_and_screenshot(content, {"return_screenshot": args.get("return_screenshot", False)})
+        ss_args = {"return_screenshot": args.get("return_screenshot", False)}
+        for k in ("desktop_id", "socket_path"):
+            if k in args:
+                ss_args[k] = args[k]
+        await server._append_wait_and_screenshot(content, ss_args)
     return {
         "content": content,
         "isError": not res.get("found", False),

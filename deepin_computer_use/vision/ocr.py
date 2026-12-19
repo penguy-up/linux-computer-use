@@ -171,12 +171,12 @@ def extract_text_boxes(
     return boxes
 
 
-def _resolve_active_window_target() -> Optional[str]:
+def _resolve_active_window_target(socket_path: Optional[str] = None) -> Optional[str]:
     """Resolve the currently active window title or app_id for single-window capture."""
     try:
         from ..windowing import get_active_window
 
-        app_id, title = get_active_window()
+        app_id, title = get_active_window(socket_path=socket_path) if socket_path else get_active_window()
         if title and str(title).strip():
             return str(title).strip()
         if app_id and str(app_id).strip():
@@ -194,6 +194,7 @@ def find_text_on_screen(
     window: Optional[str] = None,
     crop_rect: Optional[Dict[str, int]] = None,
     active_window_only: bool = False,
+    socket_path: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Locate text on screen (or inside a window/crop_rect) and return logical coordinates."""
     q = (query or "").strip()
@@ -202,27 +203,46 @@ def find_text_on_screen(
 
     target_window = window
     if target_window is None and active_window_only:
-        target_window = _resolve_active_window_target()
+        target_window = _resolve_active_window_target(socket_path=socket_path)
 
+    import inspect
     from ..screenshot import capture_screenshot
 
-    shot = capture_screenshot(
-        max_width=None,
-        max_height=None,
-        output_format="png",
-        window=target_window,
-        crop_rect=crop_rect,
-        align_logical=True,
-    )
-    img_bytes = base64.b64decode(shot["base64_data"])
-    with Image.open(io.BytesIO(img_bytes)) as img:
-        boxes = extract_text_boxes(img, min_confidence=min_confidence)
+    cap_kwargs: Dict[str, Any] = {
+        "max_width": None,
+        "max_height": None,
+        "output_format": "png",
+        "window": target_window,
+        "crop_rect": crop_rect,
+        "align_logical": True,
+    }
+    if socket_path:
+        cap_kwargs["socket_path"] = socket_path
+    try:
+        if "encode_image" in inspect.signature(capture_screenshot).parameters:
+            cap_kwargs["encode_image"] = False
+    except (TypeError, ValueError):
+        pass
+
+    shot = capture_screenshot(**cap_kwargs)
+    pil_img = shot.get("pil_image")
+    if pil_img is not None:
+        boxes = extract_text_boxes(pil_img, min_confidence=min_confidence)
+    else:
+        img_bytes = base64.b64decode(shot["base64_data"])
+        with Image.open(io.BytesIO(img_bytes)) as img:
+            boxes = extract_text_boxes(img, min_confidence=min_confidence)
 
     offset_x = float(shot.get("offset_x", 0))
     offset_y = float(shot.get("offset_y", 0))
     scale_x = float(shot.get("logical_scale_x", 1.0))
     scale_y = float(shot.get("logical_scale_y", 1.0))
     backend = shot.get("capture_backend", "")
+    coord_space = (
+        "window_local"
+        if (target_window is not None and backend not in ("grim_window_crop", "grim_pipe_fallback"))
+        else "screen_logical"
+    )
 
     q_cmp = q if case_sensitive else q.lower()
     matches: List[Dict[str, Any]] = []
@@ -254,6 +274,7 @@ def find_text_on_screen(
                 "width": b["width"],
                 "height": b["height"],
             },
+            "coordinate_space": coord_space,
             "capture_backend": backend,
         })
 
@@ -270,15 +291,18 @@ def click_text(
     min_confidence: float = 0.5,
     crop_rect: Optional[Dict[str, int]] = None,
     restore_cursor: bool = False,
+    socket_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Find text on screen via local OCR and click its center."""
     from ..input import mouse_click
 
+    sock_kw = {"socket_path": socket_path} if socket_path else {}
     matches = find_text_on_screen(
         query=query,
         exact=exact,
         min_confidence=min_confidence,
         crop_rect=crop_rect,
+        **sock_kw,
     )
     if not matches or occurrence < 0 or occurrence >= len(matches):
         return {
@@ -294,6 +318,7 @@ def click_text(
         button=button,
         count=count,
         restore_cursor=restore_cursor,
+        **sock_kw,
     )
     return {
         "success": True,
@@ -311,11 +336,13 @@ def wait_for_text(
     window: Optional[str] = None,
     crop_rect: Optional[Dict[str, int]] = None,
     active_window_only: bool = False,
+    socket_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Poll until target text appears on screen or timeout_s expires."""
     t0 = time.monotonic()
     deadline = t0 + max(0.1, float(timeout_s))
     interval = max(0.1, float(poll_interval_s))
+    sock_kw = {"socket_path": socket_path} if socket_path else {}
 
     while True:
         extra = {"active_window_only": True} if active_window_only else {}
@@ -326,6 +353,7 @@ def wait_for_text(
             window=window,
             crop_rect=crop_rect,
             **extra,
+            **sock_kw,
         )
         if matches:
             return {

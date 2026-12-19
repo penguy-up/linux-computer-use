@@ -351,6 +351,98 @@ def test_atspi_missing_app_returns_ocr_som_fallback_hint(monkeypatch):
     assert "find_text" in res["fallback_tools"]
 
 
+def test_ocr_tools_forward_socket_path(monkeypatch):
+    from deepin_computer_use import input as input_mod
+    from deepin_computer_use import screenshot as ss_mod
+
+    seen = {"capture": [], "click": []}
+
+    img = Image.new("RGB", (200, 100), color=(255, 255, 255))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    def fake_capture(**kw):
+        seen["capture"].append(kw.get("socket_path"))
+        return {
+            "base64_data": b64,
+            "offset_x": 0,
+            "offset_y": 0,
+            "logical_scale_x": 1.0,
+            "logical_scale_y": 1.0,
+            "capture_backend": "ext_image_copy_capture_v1",
+        }
+
+    def fake_boxes(_img, min_confidence=0.5):
+        return [{"text": "搜索", "confidence": 0.99, "x": 10, "y": 10, "width": 40, "height": 20, "center_x": 30, "center_y": 20}]
+
+    def fake_click(x, y, button="left", count=1, restore_cursor=False, socket_path=None):
+        seen["click"].append(socket_path)
+        return True
+
+    monkeypatch.setattr(ss_mod, "capture_screenshot", fake_capture)
+    monkeypatch.setattr(ocr, "extract_text_boxes", fake_boxes)
+    monkeypatch.setattr(input_mod, "mouse_click", fake_click)
+
+    iso_sock = "/tmp/fake-iso/wayland-0"
+    assert len(ocr.find_text_on_screen("搜索", socket_path=iso_sock)) == 1
+    assert ocr.click_text("搜索", socket_path=iso_sock)["success"] is True
+    assert ocr.wait_for_text("搜索", timeout_s=0.2, socket_path=iso_sock)["found"] is True
+    assert seen["capture"] == [iso_sock, iso_sock, iso_sock]
+    assert seen["click"] == [iso_sock]
+
+    # MCP server handler forwarding
+    srv_seen = {}
+    monkeypatch.setattr("deepin_computer_use.server.resolve_desktop_socket", lambda did: iso_sock if did == "iso-1" else did)
+    monkeypatch.setattr("deepin_computer_use.server.find_text_on_screen", lambda *a, **kw: srv_seen.setdefault("find", kw.get("socket_path")) and [{"text": "搜索"}])
+    monkeypatch.setattr("deepin_computer_use.server.click_text", lambda *a, **kw: srv_seen.setdefault("click", kw.get("socket_path")) and {"success": True})
+    monkeypatch.setattr("deepin_computer_use.server.wait_for_text", lambda *a, **kw: srv_seen.setdefault("wait", kw.get("socket_path")) and {"found": True})
+
+    server = MCPServer()
+    for tool_name in ("find_text", "click_text", "wait_for_text"):
+        resp = asyncio.run(server.handle_request({
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "tools/call",
+            "params": {"name": tool_name, "arguments": {"query": "搜索", "desktop_id": "iso-1"}},
+        }))
+        assert not resp["result"]["isError"]
+    assert srv_seen == {"find": iso_sock, "click": iso_sock, "wait": iso_sock}
+
+
+def test_find_text_uses_pil_image_and_reports_coordinate_space(monkeypatch):
+    from deepin_computer_use import screenshot as ss_mod
+
+    img = Image.new("RGB", (200, 100), color=(255, 255, 255))
+    seen_encode = []
+
+    def fake_capture(encode_image=True, window=None, **kw):
+        seen_encode.append(encode_image)
+        return {
+            "pil_image": img,
+            "base64_data": "",
+            "offset_x": 0,
+            "offset_y": 0,
+            "logical_scale_x": 1.0,
+            "logical_scale_y": 1.0,
+            "capture_backend": "ext_image_copy_capture_v1",
+        }
+
+    def fake_boxes(got_img, min_confidence=0.5):
+        assert got_img is img
+        return [{"text": "确认", "confidence": 0.99, "x": 10, "y": 10, "width": 40, "height": 20, "center_x": 30, "center_y": 20}]
+
+    monkeypatch.setattr(ss_mod, "capture_screenshot", fake_capture)
+    monkeypatch.setattr(ocr, "extract_text_boxes", fake_boxes)
+
+    full_hits = ocr.find_text_on_screen("确认")
+    assert full_hits[0]["coordinate_space"] == "screen_logical"
+
+    win_hits = ocr.find_text_on_screen("确认", window="dde-file-manager")
+    assert win_hits[0]["coordinate_space"] == "window_local"
+    assert seen_encode == [False, False]
+
+
 def test_single_window_som_hidpi_bounds_and_crop_guard(monkeypatch):
     from deepin_computer_use import screenshot
 

@@ -324,9 +324,24 @@ def _match_window(windows: List[Dict[str, Any]], queries: List[str], pid: Option
 
 
 def _focus_matched_window(win: Dict[str, Any]) -> None:
-    target = str(win.get("identifier") or win.get("app_id") or win.get("title") or win.get("process_name") or "")
+    target = str(win.get("title") or win.get("app_id") or win.get("process_name") or win.get("identifier") or "")
     if target:
         focus_window(target)
+
+
+def _inject_ll_cli_env(cmd: List[str], env: Dict[str, str]) -> List[str]:
+    """Forward Qt AT-SPI env vars via `--env` when launching Linglong (`ll-cli run`) apps."""
+    if len(cmd) < 3 or os.path.basename(cmd[0]) != "ll-cli" or cmd[1] != "run":
+        return cmd
+    pre_sep = cmd[: cmd.index("--")] if "--" in cmd else cmd
+    extra: List[str] = []
+    for key in ("QT_LINUX_ACCESSIBILITY_ALWAYS_ON", "QT_ACCESSIBILITY"):
+        val = env.get(key)
+        if val and not any(tok.startswith(f"{key}=") for tok in pre_sep):
+            extra.extend(["--env", f"{key}={val}"])
+    if not extra:
+        return cmd
+    return [cmd[0], cmd[1], *extra, *cmd[2:]]
 
 
 def _launch_env() -> Dict[str, str]:
@@ -335,18 +350,33 @@ def _launch_env() -> Dict[str, str]:
     qt_flag = os.environ.get("DCU_QT_ACCESSIBILITY", "1").strip().lower()
     if qt_flag not in ("0", "false", "no"):
         env.setdefault("QT_LINUX_ACCESSIBILITY_ALWAYS_ON", "1")
+        env.setdefault("QT_ACCESSIBILITY", "1")
     return env
 
 
 def _poll_for_window(queries: List[str], timeout_s: float, pid: Optional[int] = None) -> Optional[Dict[str, Any]]:
     deadline = time.monotonic() + max(0.3, float(timeout_s))
+    fallback_win: Optional[Dict[str, Any]] = None
+    ready_deadline: Optional[float] = None
     while time.monotonic() < deadline:
         win = _match_window(list_windows(), queries, pid=pid)
         if win is not None:
-            _focus_matched_window(win)
-            return win
+            has_meta = bool((win.get("title") or "").strip()) or win.get("pid") is not None
+            if has_meta:
+                _focus_matched_window(win)
+                return win
+            if fallback_win is None:
+                fallback_win = win
+                ready_deadline = min(deadline, time.monotonic() + 1.0)
+            elif ready_deadline is not None and time.monotonic() >= ready_deadline:
+                _focus_matched_window(win)
+                return win
+        elif fallback_win is not None and ready_deadline is not None and time.monotonic() >= ready_deadline:
+            break
         time.sleep(0.3)
-    return None
+    if fallback_win is not None:
+        _focus_matched_window(fallback_win)
+    return fallback_win
 
 
 def open_app(
@@ -407,9 +437,12 @@ def open_app(
     if args:
         cmd = [*cmd, *[str(a) for a in args]]
 
+    launch_env = _launch_env()
+    cmd = _inject_ll_cli_env(cmd, launch_env)
+
     proc = subprocess.Popen(
         cmd,
-        env=_launch_env(),
+        env=launch_env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

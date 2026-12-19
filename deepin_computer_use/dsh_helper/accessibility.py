@@ -271,13 +271,15 @@ def _element_text_preview(node: Any) -> Optional[str]:
     except Exception:
         pass
     try:
-        txt = node.get_text_iface()
-        if txt:
-            n = txt.get_character_count()
-            if n > 0:
-                val = txt.get_text(0, min(n, 200))
-                if val:
-                    return val.replace("\n", "\\n")
+        if node.get_text_iface() is not None:
+            try:
+                val = Atspi.Text.get_text(node, 0, -1)  # bypass pygi name shadowing
+            except Exception:
+                txt = node.get_text_iface()
+                n = txt.get_character_count()
+                val = txt.get_text(0, min(n, 200)) if n > 0 else None
+            if val:
+                return str(val)[:200].replace("\n", "\\n")
     except Exception:
         pass
     try:
@@ -349,7 +351,10 @@ class SnapshotStore:
         atspi_app = _find_atspi_app(pid, app_id, app_name, pid_start_time=pid_start_time)
         if atspi_app is None:
             unreadable = True
-            lines.append(f"# Accessibility tree unavailable for {app_name} (AT-SPI app not registered)")
+            lines.append(
+                f"# Accessibility tree unavailable for {app_name} (AT-SPI app not registered; "
+                "Qt/DTK apps require QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 or QT_ACCESSIBILITY=1 at launch)"
+            )
             rebase: Tuple[float, float] = (0.0, 0.0)
         else:
             root = _find_atspi_window(atspi_app, window_title) if window_id is not None else atspi_app
@@ -592,7 +597,7 @@ class SnapshotStore:
         )
 
         ocr_truncated = False
-        lines.append("# RapidOCR virtual elements (AT-SPI sparse; click by elementId supported)")
+        lines.append("# RapidOCR virtual elements (AT-SPI unavailable or sparse; click by elementId supported)")
         # Map boxes to window-logical space first: boxes whose center falls inside the
         # SSD title bar are skipped without consuming max_elements quota.
         mapped = []
@@ -775,7 +780,10 @@ class SnapshotStore:
         if txt_iface is None:
             raise HelperError("UNSUPPORTED_ACTION", f"Element '{element_id}' does not expose AT-SPI Text")
 
-        full = txt_iface.get_text(0, -1) or ""
+        try:
+            full = Atspi.Text.get_text(node, 0, -1) or ""  # bypass pygi name shadowing
+        except Exception:
+            full = txt_iface.get_text(0, -1) or ""
         pattern = f"{prefix or ''}{text}{suffix or ''}"
         matches: List[Tuple[int, int]] = []
         start = 0

@@ -16,10 +16,11 @@ from typing import Any, Dict, List, Optional
 
 from PIL import Image
 
-from ..config import wayland_env
 from ..proc_identity import read_process_start_time
 from ..windowing.launcher import (
+    _inject_ll_cli_env,
     _iter_desktop_files,
+    _launch_env,
     _launch_via_am,
     _list_am_apps,
     _parse_desktop_entry,
@@ -46,6 +47,7 @@ class DesktopCatalogEntry:
     icon_path: Optional[str] = None
     no_display: bool = False
     am_info: Optional[Dict[str, Any]] = None
+    aliases: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -208,6 +210,14 @@ def _build_desktop_catalog() -> List[DesktopCatalogEntry]:
             except ValueError:
                 pass
         icon_name = raw.get("Icon") or None
+        aliases: List[str] = []
+        seen_alias: set[str] = set()
+        for k, v in raw.items():
+            if k == "GenericName" or k.startswith("Name[") or k.startswith("GenericName["):
+                s = v.strip()
+                if s and s.lower() not in seen_alias:
+                    seen_alias.add(s.lower())
+                    aliases.append(s)
         entries.append(
             DesktopCatalogEntry(
                 desktop_id=desktop_id,
@@ -218,6 +228,7 @@ def _build_desktop_catalog() -> List[DesktopCatalogEntry]:
                 icon_name=icon_name,
                 icon_path=resolve_icon_path(icon_name),
                 no_display=raw.get("NoDisplay", "").lower() == "true",
+                aliases=aliases,
             )
         )
 
@@ -226,7 +237,7 @@ def _build_desktop_catalog() -> List[DesktopCatalogEntry]:
         if not am_id or am_id.lower() in seen_ids:
             continue
         seen_ids.add(am_id.lower())
-        names = am.get("names") or []
+        names = [n.strip() for n in (am.get("names") or []) if isinstance(n, str) and n.strip()]
         entries.append(
             DesktopCatalogEntry(
                 desktop_id=am_id,
@@ -234,6 +245,7 @@ def _build_desktop_catalog() -> List[DesktopCatalogEntry]:
                 wm_class=am.get("wm_class") or "",
                 no_display=bool(am.get("no_display", False)),
                 am_info=am,
+                aliases=names,
             )
         )
     return entries
@@ -316,7 +328,13 @@ def find_apps(query: Optional[str], max_app_matches: int = 100) -> List[Dict[str
     running_ids = {r["id"].lower() for r in running}
     running_bundles = {str(r.get("bundleId") or "").lower() for r in running}
 
-    all_rows: List[Dict[str, Any]] = [{**r, "displayName": r["name"]} for r in running]
+    all_rows: List[Dict[str, Any]] = []
+    row_aliases: List[List[str]] = []
+    for r in running:
+        cat = _match_catalog(catalog, r.get("bundleId") or r.get("id"), r.get("id"), None)
+        all_rows.append({**r, "displayName": r["name"]})
+        row_aliases.append(list(cat.aliases) if cat else [])
+
     for entry in catalog:
         if entry.no_display:
             continue
@@ -333,18 +351,20 @@ def find_apps(query: Optional[str], max_app_matches: int = 100) -> List[Dict[str
                 "isRunning": False,
             }
         )
+        row_aliases.append(list(entry.aliases))
 
     if query is None or query == "":
         return all_rows
 
     q_low = query.strip().lower()
     matched: List[Dict[str, Any]] = []
-    for row in all_rows:
+    for row, aliases in zip(all_rows, row_aliases):
         haystack = " ".join(
             [
                 str(row.get("id") or ""),
                 str(row.get("name") or ""),
                 str(row.get("bundleId") or ""),
+                *aliases,
             ]
         ).lower()
         if q_low in haystack:
@@ -401,12 +421,14 @@ def resolve_app(selector: str, handle_id: str) -> AppRecord:
             )
         return _build_app_record(exact_running[0], catalog, handle_id)
 
-    # 4. Stopped app in desktop catalog (by identity "desktop:...", id, exact name, or exec path)
+    # 4. Stopped app in desktop catalog (by identity "desktop:...", id, exact/localized name, or exec path)
     desktop_matches: List[DesktopCatalogEntry] = []
     for entry in catalog:
         if sel == f"desktop:{entry.desktop_id}" or entry.desktop_id.lower() == sel_low:
             desktop_matches.append(entry)
-        elif not entry.no_display and entry.name.lower() == sel_low:
+        elif not entry.no_display and (
+            entry.name.lower() == sel_low or any(a.lower() == sel_low for a in entry.aliases)
+        ):
             desktop_matches.append(entry)
         elif os.path.isabs(sel) and entry.exec_path and os.path.abspath(entry.exec_path) == os.path.abspath(sel):
             desktop_matches.append(entry)
@@ -525,25 +547,83 @@ def format_get_app_result(record: AppRecord) -> Dict[str, Any]:
     return result
 
 
+def _resolve_linglong_app_id(selector: Optional[str]) -> Optional[str]:
+    """Find a matching Linglong package ID via `ll-cli list` if installed."""
+    if not selector or not shutil.which("ll-cli"):
+        return None
+    sel_low = selector.strip().lower()
+    if not sel_low:
+        return None
+    try:
+        res = subprocess.run(["ll-cli", "list"], capture_output=True, text=True, timeout=3)
+        if res.returncode != 0 or not res.stdout:
+            return None
+    except Exception:
+        return None
+    for line in res.stdout.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        pkg_id, pkg_name = parts[0].strip(), parts[1].strip()
+        if sel_low == pkg_id.lower() or sel_low == pkg_name.lower():
+            return pkg_id
+    return None
+
+
 def launch_app_record(record: AppRecord) -> Dict[str, Any]:
-    """Launch an application instance without stealing foreground when possible."""
-    launched = False
+    """Launch an application instance and verify it starts (fail-closed)."""
     new_pid: Optional[int] = None
+    proc: Optional[subprocess.Popen[bytes]] = None
+    targets = [x.lower() for x in (record.app_id, record.desktop_id, record.name) if x]
 
-    if record.am_info:
-        launched = _launch_via_am(record.am_info)
+    def _poll_for_window(timeout_s: float, watch_proc: Optional[subprocess.Popen[bytes]] = None) -> bool:
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            for w in list_windows():
+                if new_pid and w.get("pid") == new_pid:
+                    record.running = True
+                    record.pid = new_pid
+                    record.pid_start_time = w.get("process_start_time") or read_process_start_time(new_pid)
+                    return True
+                aid = (w.get("app_id") or "").lower()
+                pname = (w.get("process_name") or "").lower()
+                if any(
+                    t == aid
+                    or t == pname
+                    or (aid and t.endswith(f".{aid}"))
+                    or (pname and t.endswith(f".{pname}"))
+                    for t in targets
+                ):
+                    record.running = True
+                    if isinstance(w.get("pid"), int):
+                        record.pid = w["pid"]
+                        record.pid_start_time = w.get("process_start_time") or read_process_start_time(w["pid"])
+                    return True
+            if watch_proc is not None and isinstance(watch_proc.poll(), int):
+                return False
+            time.sleep(0.25)
+        return record.running
 
-    if not launched:
+    if record.am_info and _launch_via_am(record.am_info):
+        _poll_for_window(3.0)
+
+    if not record.running:
         cmd: Optional[List[str]] = None
         if record.desktop_id:
             cmd, _ = _resolve_app_command(record.desktop_id)
         if not cmd and record.executable_path and os.path.isfile(record.executable_path):
             cmd = [record.executable_path]
         if not cmd:
+            ll_id = _resolve_linglong_app_id(record.desktop_id or record.app_id or record.name)
+            if ll_id:
+                cmd = ["ll-cli", "run", ll_id]
+        if not cmd:
             raise HelperError("LAUNCH_FAILED", f"Cannot resolve launch command for '{record.name}'")
+        launch_env = _launch_env()
+        cmd = _inject_ll_cli_env(cmd, launch_env)
         proc = subprocess.Popen(
             cmd,
-            env=wayland_env(),
+            env=launch_env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -553,34 +633,22 @@ def launch_app_record(record: AppRecord) -> Dict[str, Any]:
         new_pid = proc.pid
         record.pid = new_pid
         record.pid_start_time = read_process_start_time(new_pid)
-        launched = True
+        _poll_for_window(5.0, watch_proc=proc)
 
-    # Poll briefly for a window or running process to appear
-    deadline = time.monotonic() + 5.0
-    targets = [x.lower() for x in (record.app_id, record.desktop_id, record.name) if x]
-    while time.monotonic() < deadline:
-        for w in list_windows():
-            if new_pid and w.get("pid") == new_pid:
-                record.running = True
-                record.pid = new_pid
-                record.pid_start_time = w.get("process_start_time") or read_process_start_time(new_pid)
-                break
-            aid = (w.get("app_id") or "").lower()
-            pname = (w.get("process_name") or "").lower()
-            if any(t == aid or t == pname for t in targets):
-                record.running = True
-                if isinstance(w.get("pid"), int):
-                    record.pid = w["pid"]
-                    record.pid_start_time = w.get("process_start_time") or read_process_start_time(w["pid"])
-                break
-        if record.running:
-            break
-        time.sleep(0.25)
+    if not record.running:
+        if proc is not None and not isinstance(proc.poll(), int):
+            record.running = True
+        else:
+            raise HelperError(
+                "LAUNCH_FAILED",
+                f"Application '{record.name}' did not start (no running process or window detected)",
+            )
 
     res: Dict[str, Any] = {
+        "dispatched": True,
         "appHandle": record.app_handle,
         "name": record.name,
-        "running": record.running or launched,
+        "running": True,
     }
     if record.bundle_id:
         res["bundleId"] = record.bundle_id

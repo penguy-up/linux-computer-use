@@ -61,20 +61,29 @@ class FocusGuard:
                 pass
 
 
-def _resolve_window(target: str, socket_path: Optional[str] = None) -> Tuple[Optional[str], Optional[str]]:
-    """Find matching (app_id, title) from list_windows by app_id or title substring."""
+def _resolve_window_info(target: str, socket_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Find matching window dict from list_windows by app_id, title, or process_name substring."""
     target_low = target.strip().lower()
     if not target_low:
-        return None, None
+        return None
     wins = list_windows(socket_path=socket_path) if socket_path else list_windows()
     for win in wins:
         if (
-            target_low in win["app_id"].lower()
-            or target_low in win["title"].lower()
+            target_low in (win.get("app_id") or "").lower()
+            or target_low in (win.get("title") or "").lower()
             or target_low in (win.get("process_name") or "").lower()
+            or (win.get("identifier") is not None and str(win.get("identifier")).lower() == target_low)
         ):
-            return win["app_id"], win["title"]
-    return None, None
+            return win
+    return None
+
+
+def _resolve_window(target: str, socket_path: Optional[str] = None) -> Tuple[Optional[str], Optional[str]]:
+    """Find matching (app_id, title) from list_windows by app_id or title substring."""
+    win = _resolve_window_info(target, socket_path=socket_path)
+    if win is None:
+        return None, None
+    return win["app_id"], win["title"]
 
 
 def _build_selectors(target_clean: str, matched_app_id: Optional[str], matched_title: Optional[str]) -> List[str]:
@@ -193,10 +202,27 @@ def focus_window(target: str, socket_path: Optional[str] = None) -> bool:
     env = wayland_env(socket_path=socket_path) if socket_path else wayland_env()
 
     # 1. First find window to get exact match
-    matched_app_id, matched_title = _resolve_window(target_clean, socket_path=socket_path)
+    matched_info = _resolve_window_info(target_clean, socket_path=socket_path)
+    if matched_info is not None:
+        matched_app_id = matched_info.get("app_id")
+        matched_title = matched_info.get("title")
+        is_minimized = bool(matched_info.get("minimized")) or ("minimized" in (matched_info.get("states") or []))
+    else:
+        matched_app_id, matched_title = None, None
+        is_minimized = False
 
-    # 2. Try wlrctl toplevel focus
+    # 2. Try wlrctl toplevel (unminimize first if minimized) then focus
     for selector in _build_selectors(target_clean, matched_app_id, matched_title):
+        if is_minimized:
+            try:
+                subprocess.run(
+                    [wlrctl, "toplevel", "unminimize", selector],
+                    env=env,
+                    capture_output=True,
+                    timeout=2,
+                )
+            except Exception:
+                pass
         try:
             res = subprocess.run(
                 [wlrctl, "toplevel", "focus", selector],
@@ -276,6 +302,11 @@ def maximize_window(target: str, socket_path: Optional[str] = None) -> bool:
 def minimize_window(target: str, socket_path: Optional[str] = None) -> bool:
     """Minimize a window by app_id or title substring."""
     return _run_toplevel_action("minimize", target, socket_path=socket_path)
+
+
+def unminimize_window(target: str, socket_path: Optional[str] = None) -> bool:
+    """Unminimize (restore) a window by app_id or title substring."""
+    return _run_toplevel_action("unminimize", target, socket_path=socket_path)
 
 
 def wait_for_window(

@@ -201,7 +201,7 @@ deepin-computer-use --screenshot screenshot.png
 
 ## HITL Safety Guard, Audit Log & Optional Config
 
-> **Current Security Posture (v1.8.4)**: `DCU_HITL_MODE` and `DCU_AUDIT_LOG` default to off and currently apply only to the **MCP shell**; double-Esc kill switch and `heldInputs` release currently apply only to the **DSH helper shell**; `DCU_INPUT_GAP_MS` defaults to `0` (opt-in). Sinking all guardrails into the core for 3-shell parity is scheduled on the roadmap; see [docs/SECURITY.md](docs/SECURITY.md) for the full threat model and known limitations.
+> **Current Security Posture (v1.8.5)**: `DCU_HITL_MODE` and `DCU_AUDIT_LOG` default to off and currently apply only to the **MCP shell**; double-Esc kill switch, lock-screen refusal (`SESSION_LOCKED`), and `heldInputs` release currently apply only to the **DSH helper shell**; `DCU_INPUT_GAP_MS` defaults to `0` (opt-in). Unifying all shells onto the helper protocol (S3 "core merge": the MCP shell becomes a thin translator over `dsh-helper.v1.json`) for 3-shell guardrail parity is scheduled on the roadmap; see [docs/SECURITY.md](docs/SECURITY.md) for the full threat model and known limitations.
 
 ```bash
 export DCU_HITL_MODE=confirm          # off (default) | confirm | strict

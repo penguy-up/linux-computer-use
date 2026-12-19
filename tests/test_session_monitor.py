@@ -189,3 +189,37 @@ class TestWaylandSessionMonitorEvents:
 
         wins = mon.list_windows()
         assert wins is not None and wins[0]["outputs"] == ["DP-1"]
+
+    def test_ext_idle_notifier_resumed_idled_and_suppression(self):
+        now = [100.0]
+        mon = WaylandSessionMonitor(clock=lambda: now[0], idle_timeout_ms=250)
+        mon._connected = True
+        mon._has_active_notify = False
+        mon._has_idle_notify = True
+        mon._idle_notifier_id = 42
+        mon._user_input_idle = True
+
+        assert mon.has_active_notify is True
+        st0 = mon.get_activity_state()
+        assert st0["supported"] is True
+        assert st0["idle_notify_supported"] is True
+        assert st0["active"] is False
+
+        mon._apply_event(42, 1, b"")  # resumed
+        st1 = mon.get_activity_state()
+        assert st1["active"] is True
+        assert st1["source"] == "input_idle"
+        assert st1["last_activity_ts"] == 100.0
+
+        now[0] = 100.5
+        mon._apply_event(42, 0, b"")  # idled
+        st2 = mon.get_activity_state()
+        assert st2["active"] is False
+        assert st2["idle_ms"] == 500.0
+
+        now[0] = 200.0
+        mon.mark_agent_input(0.3)
+        mon._apply_event(42, 1, b"")  # suppressed
+        st3 = mon.get_activity_state()
+        assert st3["active"] is False
+        assert st3["last_activity_ts"] == 100.0

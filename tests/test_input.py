@@ -201,3 +201,26 @@ def test_mouse_scroll_with_coordinates_moves_first(monkeypatch):
 
     assert pointer.mouse_scroll(direction="down", amount=3, x=300, y=400) is True
     assert events == [("move", 300, 400), ("scroll", -3, False)]
+
+
+def test_virtual_keyboard_press_key_combo_sends_modifier_key_events():
+    import struct
+    from unittest.mock import MagicMock
+    from deepin_computer_use.wayland.virtual_keyboard import WaylandVirtualKeyboard
+
+    vk = WaylandVirtualKeyboard()
+    sent = []
+    fake_conn = MagicMock()
+    fake_conn.send_msg.side_effect = lambda oid, op, payload=b"": sent.append((op, payload))
+    fake_conn.roundtrip.return_value = []
+    vk._conn = fake_conn
+    vk._vk_id = 7
+    vk._ensure_connected = lambda: None
+
+    assert vk.press_key_combo(["ctrl"], "v") is True
+
+    key_events = [(struct.unpack_from("<III", p, 0)[1], struct.unpack_from("<III", p, 0)[2]) for op, p in sent if op == 1]
+    mod_events = [struct.unpack_from("<IIII", p, 0)[0] for op, p in sent if op == 2]
+    # Ctrl (29) down, v (47) down, v (47) up, Ctrl (29) up
+    assert key_events == [(29, 1), (47, 1), (47, 0), (29, 0)]
+    assert mod_events == [4, 0]

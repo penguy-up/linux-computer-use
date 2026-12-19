@@ -149,6 +149,7 @@ def test_isolated_desktop_lifecycle(monkeypatch):
     assert res["desktop_id"] == "test-desk"
     assert res["protocols"]["virtual_keyboard"] is True
     assert res["protocols"]["virtual_pointer"] is False
+    assert "zwlr_virtual_pointer_manager_v1" in res["note"]
     rt_dir = res["runtime_dir"]
     assert os.path.isdir(rt_dir)
 
@@ -223,11 +224,74 @@ def test_launch_isolated_app_with_desktop_and_sandbox(monkeypatch):
     assert res["sandboxed"] is True
     assert launched["args"][0] == "/usr/bin/bwrap"
     assert "--unshare-net" in launched["args"]
+    assert "--unsetenv" in launched["args"]
+    assert "DBUS_SESSION_BUS_ADDRESS" in launched["args"]
+    assert "XAUTHORITY" in launched["args"]
     assert "DISPLAY" not in launched["env"]
+    assert "XAUTHORITY" not in launched["env"]
+    assert "DBUS_SESSION_BUS_ADDRESS" not in launched["env"]
+    assert launched["env"]["QT_QPA_PLATFORM"] == "wayland"
+    assert launched["env"]["GDK_BACKEND"] == "wayland"
+    assert launched["env"]["XDG_SESSION_TYPE"] == "wayland"
+    assert launched["env"]["ELECTRON_OZONE_PLATFORM_HINT"] == "wayland"
     assert launched["env"]["WAYLAND_DISPLAY"] == "wayland-0"
 
     assert stop_isolated_app(515151) is True
     assert stopped_desktops == ["auto-vdesk"]
+
+
+def test_launch_isolated_app_detects_premature_exit(monkeypatch, tmp_path):
+    rt_dir = str(tmp_path / "rt")
+    os.makedirs(rt_dir, exist_ok=True)
+    stopped_desktops = []
+    monkeypatch.setattr(session, "stop_isolated_desktop", lambda did, timeout=3.0: stopped_desktops.append(did) or True)
+
+    class FakeDesktopProc:
+        def poll(self):
+            return None
+
+    session._ISOLATED_DESKTOPS["premature-desk"] = {
+        "desktop_id": "premature-desk",
+        "runtime_dir": rt_dir,
+        "wayland_display": "wayland-0",
+        "socket_path": os.path.join(rt_dir, "wayland-0"),
+        "process": FakeDesktopProc(),
+    }
+
+    class DeadProc:
+        pid = 626262
+
+        def poll(self):
+            return 1
+
+    def fake_popen(args, env=None, stderr=None, **kwargs):
+        if stderr is not None and hasattr(stderr, "write"):
+            stderr.write(b"Failed to connect to display\n")
+            stderr.flush()
+        return DeadProc()
+
+    monkeypatch.setattr(session.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(
+        session,
+        "create_isolated_desktop",
+        lambda backend="auto": {
+            "success": True,
+            "desktop_id": "premature-desk",
+            "runtime_dir": rt_dir,
+            "wayland_display": "wayland-0",
+            "socket_path": os.path.join(rt_dir, "wayland-0"),
+        },
+    )
+
+    try:
+        res = launch_isolated_app("bad-app", create_desktop=True, startup_check_s=0.0)
+        assert res["success"] is False
+        assert res["exit_code"] == 1
+        assert "Failed to connect to display" in res["stderr"]
+        assert 626262 not in session._ISOLATED_APPS
+        assert stopped_desktops == ["premature-desk"]
+    finally:
+        session._ISOLATED_DESKTOPS.pop("premature-desk", None)
 
 
 def test_virtual_pointer_wire_messages_and_strict_isolation(monkeypatch):

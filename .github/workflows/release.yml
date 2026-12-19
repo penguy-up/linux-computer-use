@@ -92,11 +92,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
+          VER: ${{ steps.version.outputs.ver }}
         run: |
+          if [[ "$VER" == *-* ]]; then PRE="--prerelease"; else PRE=""; fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "$TAG" --generate-notes
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes $PRE
           fi
 
       - name: Publish dsh-deepin-cua to npm
@@ -112,4 +114,5 @@ jobs:
             echo "dsh-deepin-cua@${VER} is already published on npm; skipping."
             exit 0
           fi
-          npm publish "./dist/dsh-deepin-cua-${VER}.tgz" --access public --provenance
+          if [[ "$VER" == *-* ]]; then NPM_TAG="--tag next"; else NPM_TAG=""; fi
+          npm publish "./dist/dsh-deepin-cua-${VER}.tgz" --access public --provenance $NPM_TAG

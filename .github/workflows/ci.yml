@@ -55,3 +55,60 @@ jobs:
 
       - name: Verify wheel build
         run: pip wheel --no-deps --no-build-isolation -w dist .
+
+  e2e-headless:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install headless Wayland, AT-SPI and fixture toolkits
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            labwc sway grim at-spi2-core python3-gi gir1.2-atspi-2.0 \
+            gir1.2-gtk-3.0 python3-pyqt5 qtwayland5 python3-venv python3-pip dbus xterm \
+            libgl1-mesa-dri mesa-utils fonts-dejavu-core fonts-noto-cjk
+
+      - name: Create venv with system site-packages (for gi / PyQt5) and install package
+        run: |
+          python3 -m venv --system-site-packages .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -e ".[ocr]" pytest
+          .venv/bin/python -c "import gi; gi.require_version('Atspi','2.0'); from gi.repository import Atspi; import PyQt5; print('gi+PyQt5 visible to venv')"
+
+      - name: Run E2E smoke (Tier A, headless labwc)
+        run: |
+          dbus-run-session -- sh -c '
+            gsettings set org.gnome.desktop.interface toolkit-accessibility true
+            /usr/libexec/at-spi-bus-launcher --launch-immediately &
+            export DCU_E2E_DIALOG_TOOLKIT=gtk
+            .venv/bin/python tests/e2e/runner.py \
+              --tier A --desktop isolated --backend labwc --shell both --smoke \
+              --min-success 0.7 --json --out tests/e2e/out/e2e-results.jsonl
+            rc=$?
+            echo "=== Qt AT-SPI diagnostic pass (non-gating) ==="
+            echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS"
+            echo "=== org.a11y.Bus.GetAddress ==="
+            gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress || true
+            DCU_E2E_DIALOG_TOOLKIT=qt DCU_E2E_QT_LOGGING_RULES="qt.accessibility*=true;qt.dbus.integration=true" \
+              .venv/bin/python tests/e2e/runner.py \
+              --tier A --desktop isolated --backend labwc --shell mcp \
+              --only T00,T05 --dialog-toolkit qt --json \
+              --out tests/e2e/out/e2e-results-qt-probe.jsonl || true
+            echo "=== fixture stderr (Qt a11y + QDBus debug) ==="
+            cat tests/e2e/out/fixture-qt_dialog-*.stderr.log 2>/dev/null | tail -160 || true
+            exit $rc
+          '
+
+      - name: Upload E2E results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-headless
+          path: |
+            tests/e2e/out/e2e-results.jsonl
+            tests/e2e/out/REPORT.md
+            tests/e2e/out/e2e-results-qt-probe.jsonl
+            tests/e2e/out/fixture-*.stderr.log
+          if-no-files-found: warn

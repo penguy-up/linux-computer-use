@@ -813,6 +813,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                 "min_confidence": {"type": "number", "description": "Minimum OCR confidence 0..1 (default: 0.5)."},
                 "window": {"type": "string", "description": "Optional window app_id, title substring, or identifier."},
                 "active_window_only": {"type": "boolean", "description": "If true and `window` is omitted, restrict OCR to the currently active window only (default: false)."},
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
                 "crop_rect": {
                     "type": "object",
                     "properties": {
@@ -839,6 +841,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                 "exact": {"type": "boolean", "description": "Require exact text match (default: false)."},
                 "occurrence": {"type": "integer", "description": "0-based match index to click (default: 0)."},
                 "min_confidence": {"type": "number", "description": "Minimum OCR confidence 0..1 (default: 0.5)."},
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
                 "crop_rect": {
                     "type": "object",
                     "properties": {
@@ -869,6 +873,8 @@ TOOLS_DEFINITIONS: List[Dict[str, Any]] = [
                 "min_confidence": {"type": "number", "description": "Minimum OCR confidence 0..1 (default: 0.5)."},
                 "window": {"type": "string", "description": "Optional window app_id, title substring, or identifier."},
                 "active_window_only": {"type": "boolean", "description": "If true and `window` is omitted, restrict OCR polling to the currently active window only (default: false)."},
+                "desktop_id": {"type": "string", "description": "Optional isolated virtual desktop ID."},
+                "socket_path": {"type": "string", "description": "Optional explicit Wayland socket path."},
                 "crop_rect": {
                     "type": "object",
                     "properties": {

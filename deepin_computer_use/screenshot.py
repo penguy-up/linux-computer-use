@@ -115,7 +115,7 @@ def capture_screenshot_raw(
     quality: int = DEFAULT_JPEG_QUALITY,
     socket_path: Optional[str] = None,
 ) -> Tuple[bytes, str, int, int]:
-    """Capture raw screenshot bytes using grim stdout pipe (zero disk I/O) or DDE fallback.
+    """Capture raw screenshot bytes via native ext_image_copy_capture_v1, grim stdout pipe, or DDE fallback.
 
     Returns: (image_bytes, mime_type, original_width, original_height)
     """
@@ -126,6 +126,23 @@ def capture_screenshot_raw(
     is_jpeg = output_format.lower() in ("jpeg", "jpg")
     suffix = ".jpg" if is_jpeg else ".png"
     mime_type = "image/jpeg" if is_jpeg else "image/png"
+
+    # 0. Prefer native Wayland ext_image_copy_capture_v1 when capturing the full output
+    if geometry is None:
+        try:
+            native_res = capture_output_image(include_cursor=include_cursor, socket_path=socket_path)
+            img = native_res[0] if isinstance(native_res, tuple) else native_res
+            w, h = img.size
+            buf = io.BytesIO()
+            if is_jpeg:
+                img.convert("RGB").save(buf, format="JPEG", quality=quality)
+            else:
+                img.save(buf, format="PNG")
+            if socket_path is None:
+                _screen_size_cache = (w, h)
+            return buf.getvalue(), mime_type, w, h
+        except Exception:
+            pass
 
     # 1. Try grim '-' stdout pipe first (zero disk I/O)
     try:
@@ -197,6 +214,7 @@ def capture_screenshot(
     som: bool = False,
     som_sources: str = "auto",
     socket_path: Optional[str] = None,
+    encode_image: bool = True,
 ) -> Dict[str, Any]:
     """Capture, process, downscale/compress, and encode screenshot as MCP payload.
 
@@ -567,32 +585,39 @@ def capture_screenshot(
         target_mime = "image/png"
         save_format = "PNG"
 
-    # Encode with byte-size bound enforcement
     current_quality = quality
-    buf = io.BytesIO()
-    if save_format == "JPEG":
-        img.save(buf, format="JPEG", quality=current_quality, optimize=True)
+    if not encode_image:
+        save_format = "PNG"
+        target_mime = "image/png"
+        final_bytes = b""
+        b64_data = ""
+        extra_meta["pil_image"] = img
     else:
-        if img.mode not in ("RGB", "RGBA", "L", "LA"):
-            img = img.convert("RGB")
-        img.save(buf, format="PNG", optimize=True)
-
-    while buf.tell() > max_bytes and save_format == "JPEG" and current_quality > 30:
-        current_quality -= 10
+        # Encode with byte-size bound enforcement
         buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=current_quality, optimize=True)
+        if save_format == "JPEG":
+            img.save(buf, format="JPEG", quality=current_quality, optimize=True)
+        else:
+            if img.mode not in ("RGB", "RGBA", "L", "LA"):
+                img = img.convert("RGB")
+            img.save(buf, format="PNG", optimize=True)
 
-    if buf.tell() > max_bytes and save_format == "PNG":
-        if img.mode in ("RGBA", "P"):
-            img = img.convert("RGB")
-        buf = io.BytesIO()
-        save_format = "JPEG"
-        target_mime = "image/jpeg"
-        current_quality = 70
-        img.save(buf, format="JPEG", quality=current_quality, optimize=True)
+        while buf.tell() > max_bytes and save_format == "JPEG" and current_quality > 30:
+            current_quality -= 10
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=current_quality, optimize=True)
 
-    final_bytes = buf.getvalue()
-    b64_data = base64.b64encode(final_bytes).decode("ascii")
+        if buf.tell() > max_bytes and save_format == "PNG":
+            if img.mode in ("RGBA", "P"):
+                img = img.convert("RGB")
+            buf = io.BytesIO()
+            save_format = "JPEG"
+            target_mime = "image/jpeg"
+            current_quality = 70
+            img.save(buf, format="JPEG", quality=current_quality, optimize=True)
+
+        final_bytes = buf.getvalue()
+        b64_data = base64.b64encode(final_bytes).decode("ascii")
     effective_scale = (target_w / float(coord_w)) if coord_w > 0 else 1.0
 
     coordinates_match_logical = (
