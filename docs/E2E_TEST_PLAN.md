@@ -147,6 +147,8 @@ tests/e2e/
 
 **结果（非基线，仅首跑）**：19 条记录，PASS 10 / FAIL 4 / SKIP_SHELL 4 / ERROR 0 / SKIP_ENV 0；成功率 71.4%（PASS/(PASS+FAIL)）；打扰 0；screenshot p50 362 / p95 669 ms；tree p50 41 / p95 1257 ms。4 个 FAIL 同一根因（事实 ⑥）。`pytest -q` 220 passed，`tests/e2e` 零收集。
 
+**Tier A 首绿（2026-12-19，PR #1 第 4 轮，ubuntu-24.04 + labwc headless + GTK fixture，双壳）**：19 条记录，PASS 14 / FAIL 0 / SKIP_SHELL 4 / ERROR 0；成功率 100%；打扰 0；screenshot p50 71 ms、tree p50 10 ms。第 1 轮 Qt fixture 0 节点（事实 ⑧），第 3 轮 helper 壳 `actual=''`（事实 ⑨）各经一轮定位修复。
+
 | # | 事实 | 性质 | 处置 |
 | --- | --- | --- | --- |
 | ① | helper v1 `screenshot`/`listWindows` 均需 `appHandle`（window-scoped），协议无全屏截图 | 协议约束 | T01/T02 壳改为 MCP-only；`UNSUPPORTED` 映射为 `SKIP_SHELL` |
@@ -154,7 +156,9 @@ tests/e2e/
 | ③ | MCP 无 `paste`/`selectText`；`wait_for_text` 参数为 `query`/`timeout_s`；`press_key` 为 `key_combo` | 壳能力差异 | 驱动按真实参数映射；T22/T12 保持 helper-only（随 S3 合核对齐） |
 | ④ | MCP `get_accessibility_tree` 节点无 `text` 字段 → 值回读在 MCP 壳不可测 | 产品缺口 | **已修**：`atspi/tree.py` `_node_to_dict` 新增 `text`（Text 接口，截断 200；密码节点恒 `""`），T10/T11/T20 mcp 壳转 PASS |
 | ⑤ | MCP 路径无 `WINDOW_MINIMIZED` fail-closed | 护栏不对等 | 随 S3 合核消除；T04 壳保持 MCP-only 直到合核 |
-| ⑥ | headless treeland 上报的窗口 pid 不可信（31/20 vs 真实 ~8×10⁵），helper 把 GTK fixture 归组为 `python3.12`，`getState` 退化为 OCR 虚拟节点（5 节点） | 产品缺口 + 待复核 | `getApp` 已加窗口标题回退；需在 `dsh_helper` 增加 AT-SPI 应用按标题/名称回退匹配；**沙箱外复核** pid 上报（合成器 bug 或解析 bug） |
+| ⑥ | headless treeland 上报的窗口 pid 不可信（31/20 vs 真实 ~8×10⁵），helper 把 GTK fixture 归组为 `python3.12`，`getState` 退化为 OCR 虚拟节点（5 节点） | 产品缺口 + 待复核 | `getApp` 已加窗口标题回退；需在 `dsh_helper` 增加 AT-SPI 应用按标题/名称回退匹配；**沙箱外复核** pid 上报（合成器 bug 或解析 bug）；CI labwc 上 helper 能正确匹配 GTK 应用，证实 pid 问题为 treeland headless 特有 |
 | ⑦ | MCP 树节点 `bounds` 是未重定基的 AT-SPI SCREEN extents（GTK 实测为窗口相对），helper 壳有可信窗口原点重定基 | 产品缺口 | `atspi/tree.py` 应复用 `dsh_helper/accessibility.py` 的窗口重定基；随 S3 合核归一；T07 的 `in_bounds_of` 暂取 helper bounds |
+| ⑧ | Qt5 fixture 在 labwc headless + `dbus-run-session` 下 AT-SPI 0 节点：`qt.accessibility` 缓存已建全部接口，但 `qt.accessibility.atspi: Error in contacting registry: "org.freedesktop.DBus.Error.Disconnected"`；`org.a11y.Bus.GetAddress` 返回独立总线 `unix:path=/run/user/1001/at-spi/bus`，libdbus（GTK）可连而 QDBus 不可 | 测试环境缺口 | 门禁跑改用 GTK fixture；Qt 以非门禁诊断跑保留；实验 `at-spi-bus-launcher --use-session-bus`；Qt a11y 由 Tier C（维护者真机，`dde-file-manager` 116 节点）覆盖 |
+| ⑨ | helper `getState` 的 `value=` 来自 `_element_text_preview()`，其 `get_text_iface().get_text(0, n)` 在 pygobject 3.48 下被废弃的 `Accessible.get_text` 遮蔽，TypeError 被吞 → **DSH 壳读不到任何控件文本**（MCP 内核路径正常） | 产品缺口 | **已修**：`dsh_helper/accessibility.py` 改用 `Atspi.Text.get_text(node, 0, -1)` 优先（同 `atspi/tree.py`），`selectText` 同改；本机 GTK fixture 实证密码节点仍为 None |
 
 T09 需 `fixture_args: ["--delay-ms","2000"]`：runner 对 fixture 有 1 s 存活观察，`wait_for_screen_change` 起点晚于两阶段绘制，实测 distance=0。

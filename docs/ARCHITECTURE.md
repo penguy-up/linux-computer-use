@@ -115,6 +115,7 @@
 8. **MCP 壳是第二条动作/观测管线**：`server.py` / `tool_handlers.py` 直调协议客户端而非经 `protocol/dsh-helper.v1.json`，与 helper 各自维护护栏与窗口逻辑；S3 合核目标为让 MCP 壳只做协议翻译。
 9. **MCP 树 bounds 未重定基**：`atspi/tree.py` 返回 AT-SPI SCREEN extents（GTK 实测为窗口相对坐标），而 helper 壳经 `resolve_window_bounds_with_source` 做了可信窗口原点重定基；MCP 壳坐标动作因此与 helper 壳不可比。方向：复用 helper 重定基，S3 合核归一（`E2E_TEST_PLAN.md` §8 ⑦）。
 10. **helper AT-SPI 应用匹配依赖合成器上报 pid**：headless treeland 上报的窗口 pid 不可信，`getApp` 已有窗口标题回退，但 `getState` 的 AppRecord→AT-SPI 应用匹配仍按 pid，退化为 OCR 虚拟节点。方向：`dsh_helper` 增加按标题/名称的 AT-SPI 应用回退匹配，并在沙箱外复核 pid 上报（`E2E_TEST_PLAN.md` §8 ⑥）。
+11. **helper 元素文本预览曾被 pygi 遮蔽**：`_element_text_preview()` 经 `get_text_iface().get_text()` 读文本，pygobject 3.48 下与废弃的 `Accessible.get_text` 同名冲突，异常被吞导致 `getState` 树不含 `value=`。已改为 `Atspi.Text.get_text(node, 0, -1)` 优先（v1.9.0，`E2E_TEST_PLAN.md` §8 ⑨）；同类调用点应统一走显式接口方法。
 
 ## 8. 模块索引
 

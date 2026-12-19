@@ -36,7 +36,7 @@
 - **Chromium / Electron 无障碍（G3）**：推动会话级默认开启（U4）+ 启动注入，Agent 拉起的实例节点数 ≥100；用户已运行应用无语义路径登记为已知缺口。
 - **DSH 隔离模式桥接态（G5）**：透出 `isolatedDesktop` / `isolatedDesktopBackend`，`socket_path` 全链路 Fail-Closed，显式注明 `labwc`/`sway` 依赖；旁路合成器不再加投（目标态 U2）。
 - **交付补洞**：npm tgz 内置 helper 启动器（或插件自举 `sg input` / 环境默认值），README 对齐 npm 安装路径的权限步骤。
-- **E2E 首跑缺口（[E2E_TEST_PLAN.md](E2E_TEST_PLAN.md) §8）**：`atspi/tree.py` bounds 复用 helper 窗口重定基；`dsh_helper` 增加按标题/名称的 AT-SPI 应用回退匹配；沙箱外复核 headless treeland 窗口 pid 上报；MCP `WINDOW_MINIMIZED` 守卫随 S3 合核消除。已完成：MCP 树 `text` 字段（密码恒空）。
+- **E2E 首跑缺口（[E2E_TEST_PLAN.md](E2E_TEST_PLAN.md) §8）**：`atspi/tree.py` bounds 复用 helper 窗口重定基；`dsh_helper` 增加按标题/名称的 AT-SPI 应用回退匹配；沙箱外复核 headless treeland 窗口 pid 上报；MCP `WINDOW_MINIMIZED` 守卫随 S3 合核消除。已完成：MCP 树 `text` 字段（密码恒空）。helper 元素文本预览的 pygi 遮蔽修复（`Atspi.Text.get_text` 优先）。Tier A 门禁首绿 14/14（GTK fixture，PR #1 第 4 轮）。
 
 ### 2. v1.10.0 · 合核、最小权限与去 gi
 - **合核（S3）**：MCP server 退化为 `protocol/dsh-helper.v1.json` 翻译层，与 DSH 插件共用同一动作/观测管线与护栏；三份窗口逻辑归一；MCP 工具数向 helper 公开 method 数收敛；E1 扩展到 MCP 回归；三壳对等验收。
