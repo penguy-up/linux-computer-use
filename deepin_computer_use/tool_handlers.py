@@ -727,6 +727,17 @@ async def handle_click_mark(server: Any, args: Dict[str, Any], deps: Any) -> Dic
             "content": [{"type": "text", "text": f"SoM mark #{mark_id} not found (call screenshot with som=true first)"}],
             "isError": True,
         }
+    if mark.get("click_mark_supported") is False:
+        return {
+            "content": [{
+                "type": "text",
+                "text": (
+                    f"SoM mark #{mark_id} uses window-local coordinates (window desktop offset unavailable), "
+                    "so click_mark cannot target it safely. Call full-screen screenshot(som=true) or use click_text instead."
+                ),
+            }],
+            "isError": True,
+        }
     btn = str(args.get("button", "left"))
     cnt = int(args.get("count", 1))
     rc = bool(args.get("restore_cursor", False))

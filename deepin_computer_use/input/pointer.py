@@ -260,6 +260,14 @@ def mouse_up(button: str = "left", socket_path: Optional[str] = None) -> bool:
     raise RuntimeError(f"Failed to release mouse button '{button}': no working mouse injection backend available")
 
 
+def _invalidate_ocr_cache() -> None:
+    try:
+        from ..vision.ocr import clear_ocr_cache
+        clear_ocr_cache()
+    except Exception:
+        pass
+
+
 def mouse_click(
     x: Optional[int] = None,
     y: Optional[int] = None,
@@ -289,12 +297,14 @@ def mouse_click(
 
         if socket_path is not None:
             get_virtual_pointer(socket_path=socket_path).click(button=button, count=count)
+            _invalidate_ocr_cache()
             return True
 
         ptr = get_uinput_pointer()
         if ptr:
             try:
                 ptr.click(button=button, count=count)
+                _invalidate_ocr_cache()
                 return True
             except Exception:
                 pass
@@ -308,6 +318,7 @@ def mouse_click(
                 env["YDOTOOL_SOCKET"] = ydotool_sock
                 res = subprocess.run(["ydotool", "click", "--repeat", str(count), btn_hex], env=env, capture_output=True, timeout=2)
                 if res.returncode == 0:
+                    _invalidate_ocr_cache()
                     return True
             except Exception:
                 pass
@@ -318,6 +329,7 @@ def mouse_click(
             try:
                 res = subprocess.run([XDOTOOL_BIN, "click", "--repeat", str(count), btn_num], env=wayland_env(), capture_output=True, timeout=2)
                 if res.returncode == 0:
+                    _invalidate_ocr_cache()
                     return True
             except Exception:
                 pass

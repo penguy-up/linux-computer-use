@@ -253,7 +253,18 @@ def get_accessibility_tree(
                 break
 
         if not target_app:
-            return {"error": f"Application '{app_name}' not found in accessibility bus"}
+            return {
+                "error": f"Application '{app_name}' not found in accessibility bus",
+                "hint": (
+                    "Qt/DTK applications may require QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 to expose AT-SPI nodes. "
+                    "Use OCR/SoM fallback tools instead."
+                ),
+                "fallback_tools": [
+                    "screenshot(som=true, som_sources='ocr')",
+                    "find_text",
+                    "click_text",
+                ],
+            }
 
         tree = _node_to_dict(target_app, 0, max_depth, counter, max_nodes)
         return {

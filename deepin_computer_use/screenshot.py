@@ -475,9 +475,39 @@ def capture_screenshot(
     is_window_fallback = extra_meta.get("capture_backend") in ("grim_window_crop", "grim_pipe_fallback")
     offset_x = int(crop_rect.get("x", 0)) if crop_rect else origin_x
     offset_y = int(crop_rect.get("y", 0)) if crop_rect else origin_y
+    som_click_mark_supported = True
+    som_coord_space = "logical"
     if window is not None and not is_window_fallback:
         logical_scale_x = 1.0
         logical_scale_y = 1.0
+        if som:
+            som_click_mark_supported = False
+            som_coord_space = "window_local"
+            if socket_path is None and crop_rect is None:
+                try:
+                    win_info = find_window_bounds(str(window))
+                    bounds = win_info.get("bounds") if win_info else None
+                    if bounds and bounds.get("width", 0) > 0 and bounds.get("height", 0) > 0:
+                        d_scale = float(extra_meta.get("display_scale") or 1.0)
+                        if d_scale <= 0:
+                            d_scale = 1.0
+                        if d_scale == 1.0:
+                            try:
+                                displays = get_displays()
+                                if displays:
+                                    d_scale = float(get_desktop_geometry(displays).get("primary_scale") or 1.0)
+                            except Exception:
+                                pass
+                        extra_meta["display_scale"] = d_scale
+                        offset_x = int(round(float(bounds["x"]) / d_scale))
+                        offset_y = int(round(float(bounds["y"]) / d_scale))
+                        if target_w > 0 and target_h > 0:
+                            logical_scale_x = round((float(bounds["width"]) / d_scale) / float(target_w), 6)
+                            logical_scale_y = round((float(bounds["height"]) / d_scale) / float(target_h), 6)
+                        som_click_mark_supported = True
+                        som_coord_space = "logical"
+                except Exception:
+                    pass
     elif logical_w is not None and logical_h is not None and logical_w > 0 and logical_h > 0 and target_w > 0 and target_h > 0:
         logical_scale_x = round(logical_w / float(target_w), 6)
         logical_scale_y = round(logical_h / float(target_h), 6)
@@ -502,10 +532,14 @@ def capture_screenshot(
                 som_mapping,
                 include_atspi=(src_mode in ("auto", "both", "all", "atspi")),
                 include_ocr=(src_mode in ("auto", "both", "all", "ocr")),
+                app_name=(extra_meta.get("window_app_id") or str(window)) if window is not None else None,
                 auto_ocr_threshold=8 if src_mode == "auto" else None,
                 include_grounding=(src_mode in ("all", "grounding")),
+                click_mark_supported=som_click_mark_supported,
+                coordinate_space=som_coord_space,
             )
             img = annotate_som_image(img, marks)
+            extra_meta["click_mark_supported"] = som_click_mark_supported
             extra_meta["som_marks"] = [
                 {
                     "id": m["id"],
@@ -514,6 +548,8 @@ def capture_screenshot(
                     "role": m["role"],
                     "x": m["logical_center_x"],
                     "y": m["logical_center_y"],
+                    "click_mark_supported": m.get("click_mark_supported", som_click_mark_supported),
+                    "coordinate_space": m.get("coordinate_space", som_coord_space),
                 }
                 for m in marks
             ]

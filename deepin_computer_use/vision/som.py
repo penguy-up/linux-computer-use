@@ -81,6 +81,8 @@ def collect_som_marks(
     max_marks: int = 80,
     auto_ocr_threshold: Optional[int] = None,
     include_grounding: bool = False,
+    click_mark_supported: bool = True,
+    coordinate_space: str = "logical",
 ) -> List[Dict[str, Any]]:
     """Collect and deduplicate interactive UI marks from AT-SPI and local OCR."""
     global _last_som_marks
@@ -203,6 +205,8 @@ def collect_som_marks(
             "height": c["height"],
             "logical_center_x": lcx,
             "logical_center_y": lcy,
+            "click_mark_supported": bool(click_mark_supported),
+            "coordinate_space": coordinate_space,
         }
         marks.append(entry)
         new_map[idx] = entry

@@ -320,6 +320,16 @@ class WaylandVirtualKeyboard:
         self._vk_id = None
         self._depressed_mods = 0
 
+    def _send_shift_transition(self, active: bool, delay_ms: int = 0) -> None:
+        """Update XKB Shift modifier mask and flush to the compositor."""
+        assert self._conn is not None and self._vk_id is not None
+        mask = MODIFIER_BITS["shift"] if active else 0
+        self._conn.send_msg(self._vk_id, 2, struct.pack("<IIII", mask, 0, 0, 0))
+        self._conn.roundtrip()
+        wait_s = max(0.015, min(delay_ms, 20) / 1000.0) if (active or delay_ms > 0) else 0.0
+        if wait_s > 0:
+            time.sleep(wait_s)
+
     def press_key_combo(self, modifiers: List[str], key: str) -> bool:
         """Send a key combination over the persistent Wayland virtual keyboard."""
         eff_key = key.lower() if (modifiers and len(key) == 1 and "A" <= key <= "Z") else key
@@ -340,13 +350,17 @@ class WaylandVirtualKeyboard:
             try:
                 self._ensure_connected()
                 assert self._conn is not None and self._vk_id is not None
-                ts = self._ts_ms()
                 if mod_mask:
                     # modifiers(mods_depressed, mods_latched, mods_locked, group) op=2
                     self._conn.send_msg(self._vk_id, 2, struct.pack("<IIII", mod_mask, 0, 0, 0))
+                    self._conn.roundtrip()
+                    time.sleep(0.01)
                 # key(time, key, state) op=1
-                self._conn.send_msg(self._vk_id, 1, struct.pack("<III", ts, code, 1))
-                self._conn.send_msg(self._vk_id, 1, struct.pack("<III", ts + 1, code, 0))
+                ts_down = self._ts_ms()
+                self._conn.send_msg(self._vk_id, 1, struct.pack("<III", ts_down, code, 1))
+                self._conn.roundtrip()
+                ts_up = max(ts_down + 1, self._ts_ms())
+                self._conn.send_msg(self._vk_id, 1, struct.pack("<III", ts_up, code, 0))
                 if mod_mask:
                     self._conn.send_msg(self._vk_id, 2, struct.pack("<IIII", 0, 0, 0, 0))
                 self._conn.roundtrip()
@@ -371,17 +385,20 @@ class WaylandVirtualKeyboard:
                 cur_shift = False
                 for code, needs_shift in codes:
                     if needs_shift != cur_shift:
-                        mask = MODIFIER_BITS["shift"] if needs_shift else 0
-                        self._conn.send_msg(self._vk_id, 2, struct.pack("<IIII", mask, 0, 0, 0))
+                        self._send_shift_transition(needs_shift, delay_ms=delay_ms)
                         cur_shift = needs_shift
-                    ts = self._ts_ms()
-                    self._conn.send_msg(self._vk_id, 1, struct.pack("<III", ts, code, 1))
-                    self._conn.send_msg(self._vk_id, 1, struct.pack("<III", ts + 1, code, 0))
+                    ts_down = self._ts_ms()
+                    self._conn.send_msg(self._vk_id, 1, struct.pack("<III", ts_down, code, 1))
+                    self._conn.roundtrip()
+                    if delay_ms > 0:
+                        time.sleep(max(0.005, min(delay_ms, 16) / 2000.0))
+                    ts_up = max(ts_down + 1, self._ts_ms())
+                    self._conn.send_msg(self._vk_id, 1, struct.pack("<III", ts_up, code, 0))
+                    self._conn.roundtrip()
                     if delay_ms > 0:
                         time.sleep(delay_ms / 1000.0)
                 if cur_shift:
-                    self._conn.send_msg(self._vk_id, 2, struct.pack("<IIII", 0, 0, 0, 0))
-                self._conn.roundtrip()
+                    self._send_shift_transition(False, delay_ms=0)
                 return True
             except Exception:
                 self._reset()

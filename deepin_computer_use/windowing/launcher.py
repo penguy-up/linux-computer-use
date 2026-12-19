@@ -329,6 +329,15 @@ def _focus_matched_window(win: Dict[str, Any]) -> None:
         focus_window(target)
 
 
+def _launch_env() -> Dict[str, str]:
+    """Build environment for newly launched GUI apps, enabling Qt AT-SPI by default."""
+    env = wayland_env()
+    qt_flag = os.environ.get("DCU_QT_ACCESSIBILITY", "1").strip().lower()
+    if qt_flag not in ("0", "false", "no"):
+        env.setdefault("QT_LINUX_ACCESSIBILITY_ALWAYS_ON", "1")
+    return env
+
+
 def _poll_for_window(queries: List[str], timeout_s: float, pid: Optional[int] = None) -> Optional[Dict[str, Any]]:
     deadline = time.monotonic() + max(0.3, float(timeout_s))
     while time.monotonic() < deadline:
@@ -400,7 +409,7 @@ def open_app(
 
     proc = subprocess.Popen(
         cmd,
-        env=wayland_env(),
+        env=_launch_env(),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

@@ -54,6 +54,9 @@
   - **方法级 Schema 校验与 `server.py` 调度拆解**：`protocol/dsh-helper.v1.json` 补齐 31 个方法的 `x-methods` 参数/返回值 Schema；`dsh_helper/server.py` 拆分为 31 个独立处理器方法与 dispatch 映射表；`tests/test_protocol_spec.py` 新增递归 Schema 契约校验。
   - **`--bench` 延迟基准与 CI 门禁补齐**：新增 `benchmark.py` 与 `--bench` / `--iterations` / `--bench-ocr` / `--bench-json` CLI 选项；`ci.yml` 补齐无 `gi` 校验、三端版本号一致性检查与 DSH 插件 JS 语法检查。
   - **`treeland_snap_target_v1` 协议实机评估**：实机审查 `/usr/share/treeland-protocols/treeland-snap-target-unstable-v1.xml` 确认其为单会话光标悬停快照提示协议（并发独占 `snap_busy`，仅上报光标下矩形且要求启动后冻结布局），不适合作为通用多窗口全局坐标轮询源；密码框写入 HITL 审批闭环顺延至 `v1.9.0`。
+  - **Wayland 虚拟键盘稳定性修复**：`virtual_keyboard.py` 修复 Shift 组合字符（如 `*`、`$`、`|`、`"`）误触发与连续输入尾字符丢失问题（`modifiers(op=2)` + `roundtrip()` 同步、逐键刷新与尾缓冲）。
+  - **OCR 缓存防脏读与单窗口 SoM 安全护栏**：`ocr.py` 默认关闭模糊 dHash 缓存（`perceptual_threshold=0`），输入操作成功后自动清理 OCR 缓存；`screenshot.py` / `som.py` / `tool_handlers.py` 支持单窗口 HiDPI 偏移映射与 `app_name` 过滤，无法获取桌面偏移（或带 `crop_rect`）时显式标记 `click_mark_supported=false` 并在 `click_mark` 中拦截防误点。
+  - **Qt/DTK 无障碍覆盖与零干扰 E2E 冒烟**：`launcher.py` 启动新进程默认注入 `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`（可用 `DCU_QT_ACCESSIBILITY=0` 关闭）；`atspi/tree.py` 补充 OCR/SoM 降级提示；`diagnostics.py` 增加 `Qt Accessibility` 检查项；新增无头隔离桌面回归脚本 `scripts/test_calculator_e2e.py`。
 
 ---
 
