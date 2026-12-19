@@ -543,8 +543,8 @@ class TestInputGapAndOcrFallback:
                 assert mock_click.call_args.args[:2] == (230, 110)
 
             assert srv._handle_request("la1", "listActions", {"appHandle": app_handle, "snapshotId": st["snapshotId"], "elementId": "e1"}, False) == []
-            assert srv._handle_request("inv1", "invoke", {"appHandle": app_handle, "snapshotId": st["snapshotId"], "elementId": "e1"}, False) == {"dispatched": False}
-            assert srv._handle_request("sv1", "setValue", {"appHandle": app_handle, "snapshotId": st["snapshotId"], "elementId": "e1", "value": "x"}, False) == {"dispatched": False}
+            assert srv._handle_request("inv1", "invoke", {"appHandle": app_handle, "snapshotId": st["snapshotId"], "elementId": "e1"}, False) == {"dispatched": False, "foregroundChanged": False}
+            assert srv._handle_request("sv1", "setValue", {"appHandle": app_handle, "snapshotId": st["snapshotId"], "elementId": "e1", "value": "x"}, False) == {"dispatched": False, "foregroundChanged": False}
             with pytest.raises(HelperError) as exc_sel:
                 srv._handle_request("sel1", "selectText", {"appHandle": app_handle, "snapshotId": st["snapshotId"], "elementId": "e1", "text": "Sign"}, False)
             assert exc_sel.value.code == "UNSUPPORTED_ACTION"
@@ -1335,3 +1335,125 @@ class TestMinimizedWindowGuardsAndLaunchEnv:
             "--",
             "deepin-calculator",
         ]
+
+
+class TestLaunchContractLocalizedSearchAndSemanticFocus:
+    def test_launch_app_returns_dispatched_and_foreground_changed(self):
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        rec = AppRecord(
+            app_handle="app-launch",
+            id="id-launch",
+            identity="desktop:demo",
+            name="Demo",
+            bundle_id="org.demo",
+            running=False,
+            pid=None,
+            app_id="demo",
+            executable_path="/usr/bin/demo",
+            icon_path=None,
+        )
+        srv._apps["app-launch"] = rec
+        with patch(
+            "deepin_computer_use.dsh_helper.server.launch_app_record",
+            return_value={"dispatched": True, "appHandle": "app-launch", "name": "Demo", "running": True},
+        ), patch.object(srv, "_get_active_window_token", return_value=("old", "Old")), patch.object(
+            srv, "_detect_foreground_changed", return_value=True
+        ):
+            res = srv._handle_request("l1", "launchApp", {"appHandle": "app-launch"}, False)
+        assert res["dispatched"] is True
+        assert res["running"] is True
+        assert res["foregroundChanged"] is True
+
+    def test_ghost_launch_raises_launch_failed(self):
+        from deepin_computer_use.dsh_helper.apps import launch_app_record
+
+        rec_am = AppRecord(
+            app_handle="app-ghost-am",
+            id="id-ghost-am",
+            identity="desktop:ghost",
+            name="Ghost",
+            bundle_id="ghost",
+            running=False,
+            pid=None,
+            app_id="ghost",
+            executable_path=None,
+            icon_path=None,
+            desktop_id="ghost",
+            am_info={"id": "ghost"},
+        )
+        with patch("deepin_computer_use.dsh_helper.apps._launch_via_am", return_value=True), patch(
+            "deepin_computer_use.dsh_helper.apps._resolve_app_command", return_value=(None, None)
+        ), patch("deepin_computer_use.dsh_helper.apps._resolve_linglong_app_id", return_value=None), patch(
+            "deepin_computer_use.dsh_helper.apps.list_windows", return_value=[]
+        ), patch("deepin_computer_use.dsh_helper.apps.time.monotonic", side_effect=[0.0, 10.0]):
+            with pytest.raises(HelperError) as exc:
+                launch_app_record(rec_am)
+            assert exc.value.code == "LAUNCH_FAILED"
+
+        dead_proc = MagicMock(pid=5555)
+        dead_proc.poll.return_value = 1
+        rec_dead = AppRecord(
+            app_handle="app-ghost-popen",
+            id="id-ghost-popen",
+            identity="desktop:dead",
+            name="Dead",
+            bundle_id="dead",
+            running=False,
+            pid=None,
+            app_id="dead",
+            executable_path=None,
+            icon_path=None,
+            desktop_id="dead",
+        )
+        with patch(
+            "deepin_computer_use.dsh_helper.apps._resolve_app_command", return_value=(["/bin/false"], "dead")
+        ), patch("deepin_computer_use.dsh_helper.apps.subprocess.Popen", return_value=dead_proc), patch(
+            "deepin_computer_use.dsh_helper.apps.list_windows", return_value=[]
+        ), patch("deepin_computer_use.dsh_helper.apps.read_process_start_time", return_value=111):
+            with pytest.raises(HelperError) as exc2:
+                launch_app_record(rec_dead)
+            assert exc2.value.code == "LAUNCH_FAILED"
+
+    def test_find_and_resolve_apps_match_localized_chinese_name(self, tmp_path):
+        from deepin_computer_use.dsh_helper.apps import find_apps, resolve_app
+
+        desktop_file = tmp_path / "deepin-calculator.desktop"
+        desktop_file.write_text(
+            "[Desktop Entry]\n"
+            "Name=Deepin Calculator\n"
+            "Name[zh_CN]=计算器\n"
+            "Exec=deepin-calculator\n"
+            "Type=Application\n",
+            encoding="utf-8",
+        )
+        with patch("deepin_computer_use.dsh_helper.apps._iter_desktop_files", return_value=[desktop_file]), patch(
+            "deepin_computer_use.dsh_helper.apps._list_am_apps", return_value=[]
+        ), patch("deepin_computer_use.dsh_helper.apps.list_windows", return_value=[]):
+            found = find_apps("计算器")
+            assert len(found) == 1
+            assert found[0]["id"] == "deepin-calculator"
+            assert found[0]["displayName"] == "Deepin Calculator"
+
+            resolved = resolve_app("计算器", "app-calc")
+            assert resolved.desktop_id == "deepin-calculator"
+
+    def test_semantic_handlers_report_foreground_changed(self):
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        with patch.object(srv._snapshots, "invoke", return_value={"dispatched": True}), patch.object(
+            srv._snapshots, "perform_action", return_value={"dispatched": True}
+        ), patch.object(srv._snapshots, "set_value", return_value={"dispatched": True}), patch.object(
+            srv._snapshots, "select_text", return_value={"dispatched": True}
+        ), patch.object(srv, "_get_active_window_token", return_value=("a", "A")), patch.object(
+            srv, "_detect_foreground_changed", return_value=False
+        ) as mock_fg:
+            for req_id, method, extra in [
+                ("i1", "invoke", {}),
+                ("p1", "performAction", {"action": "click"}),
+                ("v1", "setValue", {"value": "x"}),
+                ("s1", "selectText", {"text": "x"}),
+            ]:
+                params = {"appHandle": "a1", "snapshotId": "sn1", "elementId": "e1", **extra}
+                res = srv._handle_request(req_id, method, params, False)
+                assert res["dispatched"] is True
+                assert res["foregroundChanged"] is False
+            assert mock_fg.call_count == 4

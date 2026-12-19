@@ -670,7 +670,10 @@ class CuaHelperServer:
 
     def _handle_launch_app(self, req_id: str, params: Dict[str, Any], prepare_flag: bool) -> Any:
         rec = self._get_app_record(str(params["appHandle"]))
-        return launch_app_record(rec)
+        before_tok = self._get_active_window_token()
+        res = launch_app_record(rec)
+        res["foregroundChanged"] = self._detect_foreground_changed(before_tok, settle_s=0.05)
+        return res
 
     def _handle_activate(self, req_id: str, params: Dict[str, Any], prepare_flag: bool) -> Any:
         rec = self._get_app_record(str(params["appHandle"]))
@@ -806,26 +809,36 @@ class CuaHelperServer:
         return self._snapshots.get_action_schema(str(params["action"]))
 
     def _handle_invoke(self, req_id: str, params: Dict[str, Any], prepare_flag: bool) -> Any:
-        return self._snapshots.invoke(
+        before_tok = self._get_active_window_token()
+        res = self._snapshots.invoke(
             str(params["appHandle"]), str(params["snapshotId"]), str(params["elementId"])
         )
+        res["foregroundChanged"] = self._detect_foreground_changed(before_tok, settle_s=0.05)
+        return res
 
     def _handle_perform_action(self, req_id: str, params: Dict[str, Any], prepare_flag: bool) -> Any:
-        return self._snapshots.perform_action(
+        before_tok = self._get_active_window_token()
+        res = self._snapshots.perform_action(
             str(params["appHandle"]),
             str(params["snapshotId"]),
             str(params["elementId"]),
             str(params["action"]),
             params.get("argument"),
         )
+        res["foregroundChanged"] = self._detect_foreground_changed(before_tok, settle_s=0.05)
+        return res
 
     def _handle_set_value(self, req_id: str, params: Dict[str, Any], prepare_flag: bool) -> Any:
-        return self._snapshots.set_value(
+        before_tok = self._get_active_window_token()
+        res = self._snapshots.set_value(
             str(params["appHandle"]), str(params["snapshotId"]), str(params["elementId"]), params.get("value")
         )
+        res["foregroundChanged"] = self._detect_foreground_changed(before_tok, settle_s=0.05)
+        return res
 
     def _handle_select_text(self, req_id: str, params: Dict[str, Any], prepare_flag: bool) -> Any:
-        return self._snapshots.select_text(
+        before_tok = self._get_active_window_token()
+        res = self._snapshots.select_text(
             str(params["appHandle"]),
             str(params["snapshotId"]),
             str(params["elementId"]),
@@ -834,6 +847,8 @@ class CuaHelperServer:
             suffix=params.get("suffix"),
             selection_type=str(params.get("selectionType") or "text"),
         )
+        res["foregroundChanged"] = self._detect_foreground_changed(before_tok, settle_s=0.05)
+        return res
 
     def _handle_screenshot(self, req_id: str, params: Dict[str, Any], prepare_flag: bool) -> Any:
         t0 = time.monotonic()

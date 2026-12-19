@@ -22,7 +22,7 @@
 - **v1.7.0 – v1.7.1**：常驻 `WaylandSessionMonitor`、`inputGap` 与自激抑制、AT-SPI + RapidOCR 混合虚拟树、适配 `dsh 0.3.0-rc.3`。
 - **v1.8.0 – v1.8.2**：适配 `dsh 0.3.0-rc.4`；AT-SPI 密码框读取脱敏；`(pid, start_time)` 指纹绑定；`protocol/dsh-helper.v1.json` 协议真源与五段耗时诊断；`findApps` 补 `displayName`；无 `python3-gi` CI 兜底；窗口坐标可信源与 `foregroundChanged`。
 - **v1.8.3 – v1.8.4**：滚轮脉冲修复、双 Esc 急停（`input/kill_switch.py`）、方法级 Schema 与 `server.py` 拆解、`--bench` 与 CI 门禁、虚拟键盘 Shift 与尾字符修复、OCR 防脏读与单窗 SoM 护栏、Qt 无障碍启动注入；npm 包更名为无作用域 `dsh-deepin-cua`。
-- **v1.8.5**：最小化窗口 `WINDOW_MINIMIZED` 全路径防护与 `focus_window` 自动 `unminimize`、跨连接稳定聚焦、Qt/玲珑（`ll-cli`）AT-SPI 启动注入；`capture_screenshot_raw()` 优先走原生 `ext_image_copy_capture_v1`；`WaylandSessionMonitor` 接入 `ext_idle_notifier_v1` v2；`sessionLocked` 接入 `org.freedesktop.login1` `LockedHint` 与 helper 壳 `SESSION_LOCKED` fail-closed 拦截。
+- **v1.8.5**：最小化窗口 `WINDOW_MINIMIZED` 全路径防护与 `focus_window` 自动 `unminimize`、跨连接稳定聚焦、Qt/玲珑（`ll-cli`）AT-SPI 启动注入；`capture_screenshot_raw()` 优先走原生 `ext_image_copy_capture_v1`；`WaylandSessionMonitor` 接入 `ext_idle_notifier_v1` v2；`sessionLocked` 接入 `org.freedesktop.login1` `LockedHint` 与 helper 壳 `SESSION_LOCKED` fail-closed 拦截；修复 `launchApp` 契约（补 `dispatched`/`foregroundChanged`）、幽灵应用 fail-closed 启动（含 `ll-cli run` 兜底）、`findApps`/`resolve_app` 本地化名称匹配与语义动作 `foregroundChanged` 采样。
 
 ## 三、下一步规划（指标与期限以 [PROJECT_CHARTER.md](PROJECT_CHARTER.md) §3 为准）
 
