@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deepin-computer-use"
-version = "1.9.0"
+version = "1.9.0-rc1"
 description = "Native Linux Computer Use runtime (MCP Server, DSH helper, and trycua adapter) for Deepin OS V25 / 27 (Treeland Wayland)"
 readme = "README.md"
 requires-python = ">=3.10"
