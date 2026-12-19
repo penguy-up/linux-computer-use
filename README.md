@@ -224,7 +224,7 @@ deepin-computer-use --screenshot test.png
 
 ## HITL 安全护栏、审计日志与可选配置
 
-> **当前安全姿态提示（v1.8.4）**：`DCU_HITL_MODE` 与 `DCU_AUDIT_LOG` 默认关闭且当前仅在 **MCP 壳**生效；双 Esc 急停与 `heldInputs` 释放当前仅在 **DSH helper 壳**生效；`DCU_INPUT_GAP_MS` 默认为 `0`（关闭，需显式配置）。护栏正在按路线图下沉内核以实现三壳对等，完整威胁模型与限制请见 [docs/SECURITY.md](docs/SECURITY.md)。
+> **当前安全姿态提示（v1.8.5）**：`DCU_HITL_MODE` 与 `DCU_AUDIT_LOG` 默认关闭且当前仅在 **MCP 壳**生效；双 Esc 急停、锁屏拒绝（`SESSION_LOCKED`）与 `heldInputs` 释放当前仅在 **DSH helper 壳**生效；`DCU_INPUT_GAP_MS` 默认为 `0`（关闭，需显式配置）。护栏正在按路线图下沉内核以实现三壳对等，完整威胁模型与限制请见 [docs/SECURITY.md](docs/SECURITY.md)。
 
 ```bash
 export DCU_HITL_MODE=confirm          # off (默认) | confirm (高危快捷键/破坏性命令/支付删除关键词) | strict (额外拦截关闭窗口与停止隔离会话)

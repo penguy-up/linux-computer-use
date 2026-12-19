@@ -1,6 +1,6 @@
 # 项目宪章：背景、需求、目标与负面清单
 
-> 仓库：`github.com/penguy-up/linux-computer-use` · 许可：Apache-2.0 · 当前版本：`v1.8.4` · 维护：2026-09-14 起单人维护（41 次提交）
+> 仓库：`github.com/penguy-up/linux-computer-use` · 许可：Apache-2.0 · 当前版本：`v1.8.5` · 维护：2026-09-14 起单人维护
 > 本文是“为什么做、做什么、不做什么、怎么衡量”的单一真源。实测数字均附环境与日期；未测量的指标如实写“未测量”。
 
 ## 0. 文档分工与更新规则
@@ -33,7 +33,7 @@ Treeland 四条硬约束与应对：
 | 禁止后台注入指针 | 宿主指针只走 `/dev/uinput`（未暴露 `zwp_virtual_pointer`）；语义动作走 AT-SPI |
 | AT-SPI 依赖工具链开启 | 启动注入 `QT_LINUX_ACCESSIBILITY_ALWAYS_ON` / `QT_ACCESSIBILITY`；稀疏树（<5 节点）用 OCR 虚拟节点兜底 |
 
-**现状摘要（v1.8.4）**：Python 内核约 15.6k 行、DSH TS 插件 291 行、测试约 7.0k 行（207 个离线单测通过，另 2 个 integration 默认排除）。npm 已发 `dsh-deepin-cua@1.8.4`；Python 包暂经 git 安装；CI 仅 `ubuntu-latest`（无 `gi`、无合成器）。主要债项见 [SECURITY.md](SECURITY.md) §6 与 [ARCHITECTURE.md](ARCHITECTURE.md) §7（核心包括：三壳护栏不对等、`inputGap` 默认 `0` 且仅接 `treeland_active_notify_v1`、密码框写入/动作未全拦、`sessionLocked`/权限伪装、`/dev/input` 旁听面过宽、无真机 E2E 看板）。
+**现状摘要（v1.8.5）**：Python 内核约 15.7k 行、DSH TS 插件 291 行、测试约 7.2k 行（211 个离线单测通过，另 2 个 integration 默认排除）。npm 随版本发布 `dsh-deepin-cua`；Python 包暂经 git 安装；CI 仅 `ubuntu-latest`（无 `gi`、无合成器）。主要债项见 [SECURITY.md](SECURITY.md) §6 与 [ARCHITECTURE.md](ARCHITECTURE.md) §7（核心包括：三壳护栏不对等、`inputGap` 默认 `0`、密码框写入/动作未全拦、`platform: "windows"` 上游兼容伪装、`/dev/input` 旁听面过宽、无真机 E2E 看板）。
 
 ## 2. 需求
 
@@ -63,10 +63,10 @@ Treeland 四条硬约束与应对：
 
 | ID | 目标 | 指标 | 基线（2026-12-19） | 目标值 | 期限 |
 | --- | --- | --- | --- | --- | --- |
-| G1 | 交互观测提速 | 全屏截图延迟（`--bench` PNG） | p50 723 ms / p95 758 ms（根因：`capture_screenshot_raw()` 走 CLI 回退；单次原生 `capture_output_image()` 抓取+解码 ~65 ms、MCP JPEG ~195 ms） | 切回原生 `ext_image_copy_capture_v1`；PNG p50 ≤250 ms、JPEG p50 ≤150 ms | v1.9 / v1.10 |
+| G1 | 交互观测提速 | 全屏截图延迟（原生 `ext_image_copy_capture_v1`） | `--bench` PNG: p50 225.09 / p95 234.13 ms；`raw_jpeg80`: p50 57.52 / p95 68.94 ms；MCP `jpeg`: p50 118.16 / p95 120.62 ms | 保持 PNG p50 ≤250 ms、JPEG p50 ≤150 ms | v1.10 |
 | G2 | 重观测不阻塞 | 全屏 OCR（降采样 1280） | p50 11,204 ms | p50 ≤5,000 ms 且异步化 | v1.10 |
 | G3 | 语义树覆盖 | 按应用 AT-SPI 节点数（depth 10，上限 600） | Chrome 3 / antigravity 2 / dde-file-manager 116 / deepin-terminal 120 / wechat 86 / clash-verge 132 / TelegramDesktop 600 | 启动注入生效，Chrome/Electron ≥100；其余不低于基线 | v1.9 |
-| G4 | 窗口枚举保持 | `list_windows` 延迟（`--bench`） | 19.6 ms | p95 ≤50 ms | v1.10 |
+| G4 | 窗口枚举保持 | `list_windows` 延迟（`--bench`） | p50 5.05 / p95 9.20 ms | p95 ≤50 ms | v1.10 |
 | G5 | 后台隔离并发 | 隔离模式下观测+动作闭环 | 未测量（Deepin 27 默认 headless `treeland` 无 `zwlr_virtual_pointer_manager_v1`，当前需 `labwc`/`sway`） | 跑通标准任务集并显式化后端依赖 | v1.9 |
 | G6 | 操作可视化 | Linux animator | 无 | 基于 `zwlr_layer_shell_v1` + `treeland_dde_shell_manager_v2` 落地（避开密码框） | v1.9 |
 
@@ -74,10 +74,10 @@ Treeland 四条硬约束与应对：
 
 | ID | 目标 | 基线（2026-12-19） | 目标值 | 期限 |
 | --- | --- | --- | --- | --- |
-| S1 | 状态语义真实化 | `sessionLocked`/`requestPermission`/`permissionStatus` 硬编码，伪装 `platform: "windows"`（`dsh_helper/server.py`） | `sessionLocked` 接入 `org.freedesktop.login1` `LockedHint` 并 fail-closed 拒绝（无上游阻塞）；剩余伪装随上游 `@deepseek-ai/dsh-cua` 合入 `linux` 枚举清零 | v1.9（部分随上游） |
+| S1 | 状态语义真实化 | `sessionLocked` 已接入 `org.freedesktop.login1` `LockedHint`（helper fail-closed）；余 `requestPermission` 恒 `granted`、`permissionStatus` 伪装 `platform: "windows"` | 剩余伪装随上游 `@deepseek-ai/dsh-cua` 合入 `linux` 枚举清零 | v1.9（随上游） |
 | S2 | 密码框全路径拦截与 HITL 加固 | helper `invoke`/`performAction`/`setValue` 与 MCP `set_element_value` 未拦密码框；HITL 默认 `off` 且可自确认 | 全路径拦截密码框读写/触发；HITL 默认策略与宿主人机确认通道闭环 | v1.9 |
 | S3 | 护栏与监视下沉内核 | helper 无 HITL/审计；MCP 无急停/inputGap/held-input/锁屏/竞态守卫；常驻 `WaylandSessionMonitor` 仅服务 helper | 全部下沉内核，DSH 插件 / Antigravity MCP / cua 适配器三壳对等 | v1.10 |
-| S4 | 急停与最小权限 | `sg input` 可读全部 `/dev/input`；`treeland_shortcut_manager_v3` 已被 DDE 独占（`occupied`）；`inputGap` 默认 `0` 且仅接 `treeland_active_notify_v1`（漏键盘/移动） | ① 接入宿主已暴露的 `ext_idle_notifier_v1` v2；② 两阶段去 `sg input`：短期 udev 只放行 `uinput` 写并丢组，长期走 DDE 快捷键 D-Bus 或 `xdg-desktop-portal` `GlobalShortcuts` | v1.9 / v1.10 |
+| S4 | 急停与最小权限 | `sg input` 可读全部 `/dev/input`；`treeland_shortcut_manager_v3` 已被 DDE 独占（`occupied`）；活动感知已接 `ext_idle_notifier_v1` v2 + `treeland_active_notify_v1`（`inputGap` 默认 `0`） | **两阶段去 `sg input`**：短期 udev 只放行 `uinput` 写并丢组，长期走 DDE 快捷键 D-Bus 或 `xdg-desktop-portal` `GlobalShortcuts` | v1.10 |
 | S5 | 遮挡 Fail-closed | 无 `WINDOW_OBSCURED`；`onCurrentSpace` 硬编码 `True` | 遮挡显式化并 fail-closed；`onCurrentSpace` 真实化 | v1.10 |
 | S6 | 审计、资源与错误码 | 审计可关无哈希链；helper 内存无淘汰；错误码无枚举 | 审计默认开+哈希链；LRU/TTL 淘汰；schema 固化 `x-error-codes` | v1.10 |
 
@@ -94,7 +94,7 @@ Treeland 四条硬约束与应对：
 
 **v2.0 Rust 内核条件目标**：须同时满足 ① `protocol/dsh-helper.v1.json` 连续 2 版本无破坏性变更；② 第二维护者到位（E4）；③ 真机 E2E 任务集可作黑盒验收（E1）。未满足前不启动重写。
 
-**度量纪律**：全局 AT-SPI 树（depth 4）基线 326 ms（目标 ≤500 ms，`--bench`）。成功率、打扰次数、急停耗时在 E1 建成前一律写“未测量”；macOS 对比仅作方向参考，不进入基线。
+**度量纪律**：全局 AT-SPI 树（depth 4）基线 p50 184.85 / p95 206.84 ms（目标 ≤500 ms，`--bench`）。成功率、打扰次数、急停耗时在 E1 建成前一律写“未测量”；macOS 对比仅作方向参考，不进入基线。
 
 ## 4. 负面清单
 

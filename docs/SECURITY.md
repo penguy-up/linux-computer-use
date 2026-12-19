@@ -1,6 +1,6 @@
 # 安全策略
 
-> **English summary.** Security fixes apply only to the latest `v1.8.x` minor line (currently `v1.8.4`). Do **not** open public issues for vulnerabilities — use GitHub **private vulnerability reporting** (Security → Report a vulnerability) on `penguy-up/linux-computer-use`, including version, Deepin/Treeland environment, reproduction steps, and impact. Target response: acknowledge within **3 business days**, fix or mitigate within **90 days**, then coordinated disclosure.
+> **English summary.** Security fixes apply only to the latest `v1.8.x` minor line (currently `v1.8.5`). Do **not** open public issues for vulnerabilities — use GitHub **private vulnerability reporting** (Security → Report a vulnerability) on `penguy-up/linux-computer-use`, including version, Deepin/Treeland environment, reproduction steps, and impact. Target response: acknowledge within **3 business days**, fix or mitigate within **90 days**, then coordinated disclosure.
 
 ## 1. 适用范围与默认姿态
 
@@ -9,7 +9,8 @@
 | 护栏 | helper 壳 | MCP 壳 | cua 适配器 | 默认开关 |
 | :--- | :---: | :---: | :---: | :--- |
 | 双 Esc 急停 | ✅ | ❌ | ❌ | 开（`DCU_KILL_SWITCH` 可关） |
-| `inputGap` 退让（仅 `active_notify`） | ✅ | ❌ | ❌ | **关**（`DCU_INPUT_GAP_MS=0`） |
+| `inputGap` 退让（`ext_idle_notifier_v1` v2 + `active_notify`） | ✅（默认 0 关） | ❌ | ❌ | **关**（`DCU_INPUT_GAP_MS=0`） |
+| 锁屏拒绝（`sessionLocked` / `logind`） | ✅ | ❌ | ❌ | **开**（`SESSION_LOCKED` fail-closed） |
 | held-input 释放 | ✅ | ❌ | ❌ | 始终生效 |
 | HITL / 审计 | ❌ | ✅ | ❌ | **关**（需显式开启） |
 | 密码框屏蔽（AT-SPI） | 部分 | 部分 | ❌ | 始终生效（写入/动作缺口见 §6 限制 9） |
@@ -36,6 +37,7 @@
 | `bwrap` + 用户命名空间 | 隔离应用沙箱 | `isolation/session.py` |
 | Headless 合成器二进制 | 隔离虚拟桌面 | `isolation/session.py` |
 | Deepin ApplicationManager1 D-Bus | 按应用名/`.desktop` 启动 | `windowing/launcher.py` |
+| `org.freedesktop.login1` 系统 D-Bus（只读） | 读取会话 `LockedHint` 判断锁屏 | `proc_identity.py`（`busctl` / `loginctl`） |
 
 ## 4. 已实现的保证（按壳分布见 §1 与 `ARCHITECTURE.md` §6）
 
@@ -43,13 +45,14 @@
 2. **`(pid, start_time)` 进程指纹**：`proc_identity.py` 解析 `/proc/<pid>/stat` 启动时间，helper 窗口解析不匹配即报 `WINDOW_CHANGED`。
 3. **held-input 逆序释放**：`dsh_helper/input_ops.py` `HeldInputTracker` 逆序释放按键/鼠标；急停与退出均触发。
 4. **双 Esc 急停**：`input/kill_switch.py` 只读被动监听（绝不 `grab()`），0.45s 内双 Esc 中止请求、释放 held-input 并返回 `USER_ABORTED`。
-5. **`inputGap` 用户退让（默认关闭）**：`DCU_INPUT_GAP_MS` 默认 `0`；设 `>0` 后仅消费 `treeland_active_notify_v1`（左键按住/滚轮脉冲/拖拽，漏键盘与鼠标移动；待接入 `ext_idle_notifier_v1` v2），注入前打抑制窗防自激。
+5. **`inputGap` 用户退让（默认关闭）**：`DCU_INPUT_GAP_MS` 默认 `0`；设 `>0` 后组合 `ext_idle_notifier_v1` v2（键盘/鼠标移动/点击，忽略 idle inhibitor）与 `treeland_active_notify_v1`（左键按住/滚轮脉冲/拖拽），注入前打抑制窗防自激。
 6. **HITL 钩子与可选 token**：`safety.py` 支持 `off`/`confirm`/`strict`（默认 `off`）与 `DCU_HITL_REQUIRE_TOKEN=1`（当前仅 MCP `tools/call` 接入）。
 7. **审计日志与脱敏**：`safety.py` `AuditLogger` 输出 JSONL、可选关键帧与 HTML 回放；`DCU_AUDIT_REDACT_TEXT=1` 脱敏输入/剪贴板文本。
 8. **`paste` 剪贴板还原**：`dsh_helper/input_ops.py` 粘贴后恢复原剪贴板内容。
 9. **坐标可信分级与 `WINDOW_CHANGED`**：`atspi-suspect` 拒绝指针派发；操作前复核窗口位置与尺寸。
 10. **采集安全阀**：`wayland/capture.py` `is_window_copy_capture_safe()` 拦截 Treeland `< 0.12.4` 已知 UAF 崩溃。
 11. **隔离桌面与 `bwrap`**：`isolation/session.py` 提供 `desktop_id`/`socket_path` 隔离与可选 `bwrap` 沙箱。
+12. **锁屏探测与拒绝（helper 壳）**：`proc_identity.py` `is_session_locked()` 通过 `org.freedesktop.login1` `LockedHint` 查询锁屏状态，helper 返回真实 `sessionLocked` 并在输入前以 `SESSION_LOCKED` fail-closed 拒绝派发。
 
 离线单测：`tests/test_security_privacy.py`、`tests/test_kill_switch.py`、`tests/test_nondisruptive.py`、`tests/test_protocol_spec.py`。
 
@@ -71,7 +74,7 @@
 1. **`sg input` 权限面过宽**：切入 `input` 组后进程可读全部 `/dev/input/*`。**两阶段修复**：短期 udev 单独放行 `/dev/uinput` 写并丢弃补充组；长期对接 DDE 快捷键 D-Bus（`org.deepin.dde.Keybinding1` / `GlobalShortcutsProvider1`）或 `xdg-desktop-portal` `GlobalShortcuts`，移除旁听（`treeland_shortcut_manager_v3` 已被 DDE 占用）。
 2. **HITL 默认关闭且可自确认**：默认 `off`；未开 token 时 `confirmed=true` 即放行；开启 token 后仍经同一 agent 中转，无法区分“人确认”与“agent 自确认”。方向：默认 `confirm` + 宿主人机确认通道。
 3. **审计默认关、无哈希链、默认不脱敏**：需显式开启；关键帧为未脱敏整幅截图。方向：默认开启 + 前向哈希链 + 默认脱敏。
-4. **`sessionLocked` 硬编码 `False`**：`dsh_helper/server.py` 恒报未锁屏。方向：查询 `org.freedesktop.login1` `LockedHint`（`busctl`/`loginctl`）并以 `SESSION_LOCKED` fail-closed 拒绝派发。
+4. **锁屏守卫仅 helper 壳生效**：helper 已接入 `org.freedesktop.login1` `LockedHint` 并 fail-closed 拒绝；MCP 壳与 cua 适配器待随护栏下沉内核补齐（见限制 6）。
 5. **`requestPermission` 恒 `granted`、`permissionStatus` 伪装 `platform="windows"`**：兼容上游 `@deepseek-ai/dsh-cua` 强校验所致。方向：真实探测 + 推上游增加 `linux` 枚举。
 6. **三壳护栏不对等**：helper 无 HITL/审计；MCP 无急停/`inputGap`/held-input/竞态守卫；cua 适配器两者皆无。方向：下沉内核（`ARCHITECTURE.md` §7）。
 7. **像素层无脱敏**：截图与 OCR 处理原始像素，密码明文显示瞬间会被捕获。方向：与 AT-SPI 密码框坐标联动遮蔽。
@@ -98,3 +101,4 @@
 
 - `v1.0`（v1.8.4 文档建设）：建立威胁模型、权限清单、11 项保证与 8 项限制。
 - `v1.1`（2026-12-19 梳理）：精简篇幅与行号锚点；修正 `inputGap` 默认关闭现状；补录限制 9（密码框写入/动作未全拦）；更新限制 1 两阶段去 `sg input` 与限制 4 `logind` 路径。
+- `v1.2`（v1.8.5）：落地 `ext_idle_notifier_v1` v2 与 `org.freedesktop.login1` `LockedHint` 锁屏拒绝（helper 壳），同步登记只读权限与保证 12。
