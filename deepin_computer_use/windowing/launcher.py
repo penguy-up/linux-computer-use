@@ -356,13 +356,27 @@ def _launch_env() -> Dict[str, str]:
 
 def _poll_for_window(queries: List[str], timeout_s: float, pid: Optional[int] = None) -> Optional[Dict[str, Any]]:
     deadline = time.monotonic() + max(0.3, float(timeout_s))
+    fallback_win: Optional[Dict[str, Any]] = None
+    ready_deadline: Optional[float] = None
     while time.monotonic() < deadline:
         win = _match_window(list_windows(), queries, pid=pid)
         if win is not None:
-            _focus_matched_window(win)
-            return win
+            has_meta = bool((win.get("title") or "").strip()) or win.get("pid") is not None
+            if has_meta:
+                _focus_matched_window(win)
+                return win
+            if fallback_win is None:
+                fallback_win = win
+                ready_deadline = min(deadline, time.monotonic() + 1.0)
+            elif ready_deadline is not None and time.monotonic() >= ready_deadline:
+                _focus_matched_window(win)
+                return win
+        elif fallback_win is not None and ready_deadline is not None and time.monotonic() >= ready_deadline:
+            break
         time.sleep(0.3)
-    return None
+    if fallback_win is not None:
+        _focus_matched_window(fallback_win)
+    return fallback_win
 
 
 def open_app(

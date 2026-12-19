@@ -214,6 +214,7 @@ def capture_screenshot(
     som: bool = False,
     som_sources: str = "auto",
     socket_path: Optional[str] = None,
+    encode_image: bool = True,
 ) -> Dict[str, Any]:
     """Capture, process, downscale/compress, and encode screenshot as MCP payload.
 
@@ -584,32 +585,39 @@ def capture_screenshot(
         target_mime = "image/png"
         save_format = "PNG"
 
-    # Encode with byte-size bound enforcement
     current_quality = quality
-    buf = io.BytesIO()
-    if save_format == "JPEG":
-        img.save(buf, format="JPEG", quality=current_quality, optimize=True)
+    if not encode_image:
+        save_format = "PNG"
+        target_mime = "image/png"
+        final_bytes = b""
+        b64_data = ""
+        extra_meta["pil_image"] = img
     else:
-        if img.mode not in ("RGB", "RGBA", "L", "LA"):
-            img = img.convert("RGB")
-        img.save(buf, format="PNG", optimize=True)
-
-    while buf.tell() > max_bytes and save_format == "JPEG" and current_quality > 30:
-        current_quality -= 10
+        # Encode with byte-size bound enforcement
         buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=current_quality, optimize=True)
+        if save_format == "JPEG":
+            img.save(buf, format="JPEG", quality=current_quality, optimize=True)
+        else:
+            if img.mode not in ("RGB", "RGBA", "L", "LA"):
+                img = img.convert("RGB")
+            img.save(buf, format="PNG", optimize=True)
 
-    if buf.tell() > max_bytes and save_format == "PNG":
-        if img.mode in ("RGBA", "P"):
-            img = img.convert("RGB")
-        buf = io.BytesIO()
-        save_format = "JPEG"
-        target_mime = "image/jpeg"
-        current_quality = 70
-        img.save(buf, format="JPEG", quality=current_quality, optimize=True)
+        while buf.tell() > max_bytes and save_format == "JPEG" and current_quality > 30:
+            current_quality -= 10
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=current_quality, optimize=True)
 
-    final_bytes = buf.getvalue()
-    b64_data = base64.b64encode(final_bytes).decode("ascii")
+        if buf.tell() > max_bytes and save_format == "PNG":
+            if img.mode in ("RGBA", "P"):
+                img = img.convert("RGB")
+            buf = io.BytesIO()
+            save_format = "JPEG"
+            target_mime = "image/jpeg"
+            current_quality = 70
+            img.save(buf, format="JPEG", quality=current_quality, optimize=True)
+
+        final_bytes = buf.getvalue()
+        b64_data = base64.b64encode(final_bytes).decode("ascii")
     effective_scale = (target_w / float(coord_w)) if coord_w > 0 else 1.0
 
     coordinates_match_logical = (

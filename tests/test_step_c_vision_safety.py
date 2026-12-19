@@ -377,11 +377,13 @@ def test_virtual_keyboard_press_key_combo_sends_symmetric_modifier_keys(monkeypa
 
     assert vk.press_key_combo(["ctrl"], "c") is True
     assert events == [
+        ("key", 29, 1),
         ("mod", virtual_keyboard.MODIFIER_BITS["ctrl"]),
         ("roundtrip",),
         ("key", 46, 1),
         ("roundtrip",),
         ("key", 46, 0),
+        ("key", 29, 0),
         ("mod", 0),
         ("roundtrip",),
     ]
