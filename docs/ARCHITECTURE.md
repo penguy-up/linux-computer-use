@@ -1,6 +1,6 @@
 # 架构总览
 
-> 适用版本：`v1.8.5`（三端版本号由 `.github/workflows/ci.yml` 强制一致）。本文描述「一核多壳」目标架构并如实标注当前实现差距。
+> 适用版本：`v1.9.0`（开发中；现状描述截至 v1.8.5；三端版本号由 `.github/workflows/ci.yml` 强制一致）。本文描述「一核多壳」目标架构并如实标注当前实现差距。
 
 ## 1. 一核多壳分层
 
@@ -23,7 +23,7 @@
 - **职责与依赖方向**：壳只做协议翻译与会话管理；内核承载协议客户端、护栏、视觉与语义；OS Seam 封装权限敏感 I/O。依赖严格单向：**壳 → 内核 → OS Seam**。
 - **两条禁令（目标态）**：
   1. **壳间不互调** — ✅ 已满足（MCP 壳与 DSH helper 各自直调内核）。
-  2. **护栏只长在内核** — ❌ 未满足（现状见 §6；S3 待偿还）。
+  2. **护栏只长在内核** — ❌ 未满足（现状见 §6；S3 合核待偿还：MCP 壳退化为 `dsh-helper.v1.json` 翻译层）。
 
 ## 2. 壳与协议面
 
@@ -105,13 +105,16 @@
 
 ## 7. 已知架构缺口
 
-1. **护栏未下沉内核**：见 §6 矩阵；下沉完成前，MCP 壳与 cua 适配器视为“无急停”形态。
+1. **护栏未合核**：见 §6 矩阵；S3 合核（MCP 壳退化为 helper 协议翻译层）完成前，MCP 壳与 cua 适配器视为“无急停”形态。
 2. **硬编码语义（部分已修）**：`sessionLocked` 已在 helper 壳接入 `org.freedesktop.login1` `LockedHint`；仍余 `requestPermission` 恒 `granted`、`permissionStatus` 伪装 `platform: "windows"`（`dsh_helper/server.py` `_handle_permission_status`）。
 3. **helper 内存无淘汰**：`SnapshotStore`、`_apps`、`_window_good_bounds`、`_stable_window_ids` 缺 LRU/TTL 淘汰。
 4. **错误码无枚举**：`HelperError.code` 与 schema `ErrorObject.code` 未固化 `x-error-codes`。
-5. **窗口逻辑三处实现 & 监视器未共享**：`windowing/treeland.py`、`wayland/toplevels.py`、`dsh_helper/server.py` 各自维护逻辑；常驻 `WaylandSessionMonitor` 仅服务 helper 壳，MCP 壳每次短连接。
+5. **窗口逻辑三处实现 & 监视器未共享**：`windowing/treeland.py`、`wayland/toplevels.py`、`dsh_helper/server.py` 各自维护逻辑；常驻 `WaylandSessionMonitor` 仅服务 helper 壳，MCP 壳每次短连接（S3 合核归一）。
 6. **CI 无真实桌面**：仅 `ubuntu-latest` 无头单测，缺 Treeland 自动化回归。
 7. **`CursorGuard` Wayland 坐标估计限制**：`restore_cursor`（`input/pointer.py`）无法读取真实光标坐标，依赖 `_last_cursor_x/y` 缓存（初值 `500, 500`），用户移鼠后开启可能导致光标回跳。
+8. **MCP 壳是第二条动作/观测管线**：`server.py` / `tool_handlers.py` 直调协议客户端而非经 `protocol/dsh-helper.v1.json`，与 helper 各自维护护栏与窗口逻辑；S3 合核目标为让 MCP 壳只做协议翻译。
+9. **MCP 树 bounds 未重定基**：`atspi/tree.py` 返回 AT-SPI SCREEN extents（GTK 实测为窗口相对坐标），而 helper 壳经 `resolve_window_bounds_with_source` 做了可信窗口原点重定基；MCP 壳坐标动作因此与 helper 壳不可比。方向：复用 helper 重定基，S3 合核归一（`E2E_TEST_PLAN.md` §8 ⑦）。
+10. **helper AT-SPI 应用匹配依赖合成器上报 pid**：headless treeland 上报的窗口 pid 不可信，`getApp` 已有窗口标题回退，但 `getState` 的 AppRecord→AT-SPI 应用匹配仍按 pid，退化为 OCR 虚拟节点。方向：`dsh_helper` 增加按标题/名称的 AT-SPI 应用回退匹配，并在沙箱外复核 pid 上报（`E2E_TEST_PLAN.md` §8 ⑥）。
 
 ## 8. 模块索引
 

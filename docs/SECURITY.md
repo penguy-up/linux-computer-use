@@ -71,15 +71,15 @@
 
 ## 6. 已知限制
 
-1. **`sg input` 权限面过宽**：切入 `input` 组后进程可读全部 `/dev/input/*`。**两阶段修复**：短期 udev 单独放行 `/dev/uinput` 写并丢弃补充组；长期对接 DDE 快捷键 D-Bus（`org.deepin.dde.Keybinding1` / `GlobalShortcutsProvider1`）或 `xdg-desktop-portal` `GlobalShortcuts`，移除旁听（`treeland_shortcut_manager_v3` 已被 DDE 占用）。
-2. **HITL 默认关闭且可自确认**：默认 `off`；未开 token 时 `confirmed=true` 即放行；开启 token 后仍经同一 agent 中转，无法区分“人确认”与“agent 自确认”。方向：默认 `confirm` + 宿主人机确认通道。
-3. **审计默认关、无哈希链、默认不脱敏**：需显式开启；关键帧为未脱敏整幅截图。方向：默认开启 + 前向哈希链 + 默认脱敏。
-4. **锁屏守卫仅 helper 壳生效**：helper 已接入 `org.freedesktop.login1` `LockedHint` 并 fail-closed 拒绝；MCP 壳与 cua 适配器待随护栏下沉内核补齐（见限制 6）。
+1. **`sg input` 权限面过宽**：切入 `input` 组后进程可读全部 `/dev/input/*`。**两阶段修复**：短期 udev 单独放行 `/dev/uinput` 写并丢弃补充组；长期对接 DDE 快捷键 D-Bus（`org.deepin.dde.Keybinding1` / `GlobalShortcutsProvider1`）或 `xdg-desktop-portal` `GlobalShortcuts`，移除旁听（`treeland_shortcut_manager_v3` 已被 DDE 占用；宪章 §3.4 U3，指针目标态 U1）。
+2. **HITL 默认关闭且可自确认**：默认 `off`；未开 token 时 `confirmed=true` 即放行；开启 token 后仍经同一 agent 中转，无法区分“人确认”与“agent 自确认”。方向：v1.9 翻转默认为 `confirm` + 宿主人机确认通道。
+3. **审计默认关、无哈希链、默认不脱敏**：需显式开启；关键帧为未脱敏整幅截图。方向：v1.9 默认开启；v1.10 前向哈希链；默认脱敏。
+4. **锁屏守卫仅 helper 壳生效**：helper 已接入 `org.freedesktop.login1` `LockedHint` 并 fail-closed 拒绝；MCP 壳与 cua 适配器待随 S3 合核补齐（见限制 6）。
 5. **`requestPermission` 恒 `granted`、`permissionStatus` 伪装 `platform="windows"`**：兼容上游 `@deepseek-ai/dsh-cua` 强校验所致。方向：真实探测 + 推上游增加 `linux` 枚举。
-6. **三壳护栏不对等**：helper 无 HITL/审计；MCP 无急停/`inputGap`/held-input/竞态守卫；cua 适配器两者皆无。方向：下沉内核（`ARCHITECTURE.md` §7）。
+6. **三壳护栏不对等**：helper 无 HITL/审计；MCP 无急停/`inputGap`/held-input/竞态守卫；cua 适配器两者皆无。方向：S3 合核——MCP 壳退化为 `dsh-helper.v1.json` 翻译层，护栏只在 helper 管线实现（`ARCHITECTURE.md` §7）。
 7. **像素层无脱敏**：截图与 OCR 处理原始像素，密码明文显示瞬间会被捕获。方向：与 AT-SPI 密码框坐标联动遮蔽。
 8. **无调用方鉴权**：stdio 协议无凭据，依赖同用户 OS 边界。
-9. **AT-SPI 密码框写入/动作未全量拦截**：helper 未拦 `invoke`/`performAction`/`setValue`（仅拦 `selectText` 与读脱敏）；MCP 未在 `set_element_value`/`set_accessibility_text` 全路径拦截（仅拦 `perform_accessibility_action`）。方向：v1.9 统一下沉内核拦截（`PROJECT_CHARTER.md` S2）。
+9. **AT-SPI 密码框写入/动作未全量拦截**：helper 未拦 `invoke`/`performAction`/`setValue`（仅拦 `selectText` 与读脱敏）；MCP 未在 `set_element_value`/`set_accessibility_text` 全路径拦截（仅拦 `perform_accessibility_action`）。方向：v1.9 在内核管线统一拦截（`PROJECT_CHARTER.md` S2）。
 
 ## 7. 安全开发规则
 
@@ -102,3 +102,4 @@
 - `v1.0`（v1.8.4 文档建设）：建立威胁模型、权限清单、11 项保证与 8 项限制。
 - `v1.1`（2026-12-19 梳理）：精简篇幅与行号锚点；修正 `inputGap` 默认关闭现状；补录限制 9（密码框写入/动作未全拦）；更新限制 1 两阶段去 `sg input` 与限制 4 `logind` 路径。
 - `v1.2`（v1.8.5）：落地 `ext_idle_notifier_v1` v2 与 `org.freedesktop.login1` `LockedHint` 锁屏拒绝（helper 壳），同步登记只读权限与保证 12。
+- `v1.3`（审查落稿，v1.8.5 后）：护栏方向由“下沉内核”改为“S3 合核”；登记 v1.9 安全默认翻转（HITL `confirm`、审计默认开、`inputGap` 默认 300 ms）；限制 1 挂接宪章 §3.4 U3/U1。
