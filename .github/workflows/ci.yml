@@ -55,3 +55,40 @@ jobs:
 
       - name: Verify wheel build
         run: pip wheel --no-deps --no-build-isolation -w dist .
+
+  e2e-headless:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install headless Wayland, AT-SPI and fixture toolkits
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            labwc sway grim at-spi2-core python3-gi gir1.2-atspi-2.0 \
+            gir1.2-gtk-3.0 python3-pyqt5 qtwayland5 python3-venv python3-pip dbus xterm \
+            libgl1-mesa-dri mesa-utils fonts-dejavu-core fonts-noto-cjk
+
+      - name: Create venv with system site-packages (for gi / PyQt5) and install package
+        run: |
+          python3 -m venv --system-site-packages .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -e ".[ocr]" pytest
+          .venv/bin/python -c "import gi; gi.require_version('Atspi','2.0'); from gi.repository import Atspi; import PyQt5; print('gi+PyQt5 visible to venv')"
+
+      - name: Run E2E smoke (Tier A, headless labwc)
+        run: |
+          dbus-run-session -- .venv/bin/python tests/e2e/runner.py \
+            --tier A --desktop isolated --backend labwc --shell both --smoke \
+            --min-success 0.7 --json --out tests/e2e/out/e2e-results.jsonl
+
+      - name: Upload E2E results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-headless
+          path: |
+            tests/e2e/out/e2e-results.jsonl
+            tests/e2e/out/REPORT.md
+          if-no-files-found: warn
