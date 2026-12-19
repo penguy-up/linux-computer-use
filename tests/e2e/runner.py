@@ -382,7 +382,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     driver_env = _build_driver_env(desk)
     # fixture 诊断：stderr 落盘 + 只开 Qt a11y 日志类（经 fixture_env 传给 fixture）
     driver_env["DCU_E2E_FIXTURE_LOG_DIR"] = str(out_path.parent)
-    driver_env["QT_LOGGING_RULES"] = "qt.accessibility*=true"
+    # Qt 诊断日志类可经 env 覆盖（如 CI 设 qt.accessibility*=true;qt.dbus.integration=true）
+    driver_env["QT_LOGGING_RULES"] = (
+        os.environ.get("DCU_E2E_QT_LOGGING_RULES", "").strip()
+        or "qt.accessibility*=true"
+    )
     drivers, driver_errors = _start_drivers(shells, driver_env)
     if driver_errors:
         probe_error = (probe_error + "; " if probe_error else "") + "; ".join(driver_errors)

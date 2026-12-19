@@ -55,9 +55,11 @@ register({
 })
 
 register({
+    # 下限 6 而非 8：GTK dialog 实测 AT-SPI 树为 7 节点；8 是按 Qt 估的
+    # （Qt 版还带 Slider/List 两个控件，节点更多）。
     "id": "T05",
     "group": "observation",
-    "title": "AT-SPI 树：≥8 节点，含 text/button/label/password 角色",
+    "title": "AT-SPI 树：≥6 节点，含 text/button/label/password 角色",
     "tiers": ["A", "B", "C"],
     "shells": ["helper", "mcp"],
     "requires": ["atspi"],
@@ -66,7 +68,7 @@ register({
         {"step": "app", "query": "{app}"},
         {
             "step": "tree",
-            "min_nodes": 8,
+            "min_nodes": 6,
             "roles": ["text", "push button", "label", "password text"],
         },
     ],

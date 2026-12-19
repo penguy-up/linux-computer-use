@@ -88,12 +88,16 @@ jobs:
               --min-success 0.7 --json --out tests/e2e/out/e2e-results.jsonl
             rc=$?
             echo "=== Qt AT-SPI diagnostic pass (non-gating) ==="
-            DCU_E2E_DIALOG_TOOLKIT=qt .venv/bin/python tests/e2e/runner.py \
+            echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS"
+            echo "=== org.a11y.Bus.GetAddress ==="
+            gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress || true
+            DCU_E2E_DIALOG_TOOLKIT=qt DCU_E2E_QT_LOGGING_RULES="qt.accessibility*=true;qt.dbus.integration=true" \
+              .venv/bin/python tests/e2e/runner.py \
               --tier A --desktop isolated --backend labwc --shell mcp \
               --only T00,T05 --dialog-toolkit qt --json \
               --out tests/e2e/out/e2e-results-qt-probe.jsonl || true
-            echo "=== fixture stderr (Qt a11y debug) ==="
-            cat tests/e2e/out/fixture-qt_dialog-*.stderr.log 2>/dev/null | tail -80 || true
+            echo "=== fixture stderr (Qt a11y + QDBus debug) ==="
+            cat tests/e2e/out/fixture-qt_dialog-*.stderr.log 2>/dev/null | tail -160 || true
             exit $rc
           '
 
