@@ -22,9 +22,11 @@ class WaylandSessionMonitor:
         self,
         socket_path: Optional[str] = None,
         clock: Callable[[], float] = time.monotonic,
+        idle_timeout_ms: int = 250,
     ) -> None:
         self._socket_path = socket_path
         self._clock = clock
+        self._idle_timeout_ms = max(50, int(idle_timeout_ms))
         self._lock = threading.RLock()
 
         self._handles: Dict[int, Dict[str, Any]] = {}
@@ -32,9 +34,12 @@ class WaylandSessionMonitor:
         self._backend: Optional[str] = None
         self._mgr_id: Optional[int] = None
         self._active_notifier_id: Optional[int] = None
+        self._idle_notifier_id: Optional[int] = None
 
         self._connected: bool = False
         self._has_active_notify: bool = False
+        self._has_idle_notify: bool = False
+        self._user_input_idle: bool = True
 
         self._user_active: bool = False
         self._user_dragging: bool = False
@@ -55,9 +60,14 @@ class WaylandSessionMonitor:
             return self._connected
 
     @property
+    def has_idle_notify(self) -> bool:
+        with self._lock:
+            return self._has_idle_notify
+
+    @property
     def has_active_notify(self) -> bool:
         with self._lock:
-            return self._has_active_notify
+            return self._has_active_notify or self._has_idle_notify
 
     def _wake_loop(self) -> None:
         w = self._wake_w
@@ -107,6 +117,9 @@ class WaylandSessionMonitor:
         with self._lock:
             self._connected = False
             self._has_active_notify = False
+            self._has_idle_notify = False
+            self._idle_notifier_id = None
+            self._user_input_idle = True
             self._user_active = False
             self._user_dragging = False
             self._handles.clear()
@@ -154,6 +167,18 @@ class WaylandSessionMonitor:
                     self._user_dragging = state == 0
                     if state == 0 or was_dragging:
                         self._last_user_activity_ts = now
+                return
+
+            if self._idle_notifier_id is not None and oid == self._idle_notifier_id:
+                now = self._clock()
+                if now < self._suppress_until:
+                    return
+                if op == 0:  # idled
+                    self._user_input_idle = True
+                elif op == 1:  # resumed
+                    self._user_input_idle = False
+                    self._last_user_activity_ts = now
+                    self._last_activity_source = "input_idle"
                 return
 
             if self._backend == "treeland_v3":
@@ -278,13 +303,31 @@ class WaylandSessionMonitor:
 
                 notifier_id: Optional[int] = None
                 has_active_notify = False
-                act_mgr = conn.bind("treeland_active_notify_manager_v1", max_version=1)
-                if act_mgr is not None:
+                idle_notifier_id: Optional[int] = None
+                has_idle_notify = False
+                seat_id: Optional[int] = None
+                if "treeland_active_notify_manager_v1" in globals_map or "ext_idle_notifier_v1" in globals_map:
                     seat_id = conn.bind("wl_seat", max_version=1)
-                    if seat_id is not None:
-                        notifier_id = conn.alloc_id()
-                        conn.send_msg(act_mgr, 1, struct.pack("<II", notifier_id, seat_id))
-                        has_active_notify = True
+
+                act_mgr = conn.bind("treeland_active_notify_manager_v1", max_version=1)
+                if act_mgr is not None and seat_id is not None:
+                    notifier_id = conn.alloc_id()
+                    conn.send_msg(act_mgr, 1, struct.pack("<II", notifier_id, seat_id))
+                    has_active_notify = True
+
+                idle_entries = globals_map.get("ext_idle_notifier_v1", [])
+                if idle_entries and seat_id is not None:
+                    idle_ver = min(2, int(idle_entries[0][1]))
+                    idle_mgr = conn.bind("ext_idle_notifier_v1", max_version=idle_ver)
+                    if idle_mgr is not None:
+                        idle_notifier_id = conn.alloc_id()
+                        idle_op = 2 if idle_ver >= 2 else 1
+                        conn.send_msg(
+                            idle_mgr,
+                            idle_op,
+                            struct.pack("<III", idle_notifier_id, self._idle_timeout_ms, seat_id),
+                        )
+                        has_idle_notify = True
 
                 with self._lock:
                     self._conn = conn
@@ -294,6 +337,9 @@ class WaylandSessionMonitor:
                     self._mgr_id = mgr_id
                     self._active_notifier_id = notifier_id
                     self._has_active_notify = has_active_notify
+                    self._idle_notifier_id = idle_notifier_id
+                    self._has_idle_notify = has_idle_notify
+                    self._user_input_idle = True
 
                 init_events = conn.roundtrip()
                 for oid, op, payload in init_events:
@@ -328,6 +374,9 @@ class WaylandSessionMonitor:
                 with self._lock:
                     self._connected = False
                     self._has_active_notify = False
+                    self._has_idle_notify = False
+                    self._idle_notifier_id = None
+                    self._user_input_idle = True
                     self._handles.clear()
                     self._conn = None
                 if conn is not None:
@@ -396,8 +445,9 @@ class WaylandSessionMonitor:
             if self._last_user_activity_ts is not None:
                 idle_ms = max(0.0, (now - self._last_user_activity_ts) * 1000.0)
             return {
-                "supported": self._has_active_notify,
-                "active": self._user_active,
+                "supported": self._has_active_notify or self._has_idle_notify,
+                "idle_notify_supported": self._has_idle_notify,
+                "active": self._user_active or (self._has_idle_notify and not self._user_input_idle),
                 "dragging": self._user_dragging,
                 "last_activity_ts": self._last_user_activity_ts,
                 "idle_ms": idle_ms,

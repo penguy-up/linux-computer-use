@@ -42,3 +42,7 @@ htmlcov/
 packages/dsh-cua-linux/node_modules
 !packages/dsh-cua-linux/lib/
 !packages/dsh-cua-linux/lib/**
+
+# E2E runtime outputs and core dumps
+tests/e2e/out/
+core.*

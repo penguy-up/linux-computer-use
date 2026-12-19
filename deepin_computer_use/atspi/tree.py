@@ -172,17 +172,36 @@ def _node_to_dict(
         pass
 
     if is_password_role(role, accessible):
+        # 密码节点：text 强制为空字符串，且绝不触碰 Text/Value 接口（S2 隐私口径，
+        # 与 helper 壳 [redacted] 语义对齐）
         return {
             "id": node_id,
             "name": name,
             "role": role,
             "description": "",
+            "text": "",
             "bounds": bounds,
             "actions": [],
             "states": [],
             "is_password": True,
             "children": [],
         }
+
+    # Text 内容预览（非密码）：实现 Text 接口时读全文并截断，读不到则缺省。
+    # pygi 注意：Accessible.get_text() 是 deprecated 的 1 参便捷方法，会遮蔽
+    # Text 接口方法，故显式走 Atspi.Text.get_text(accessible, start, end)。
+    text: Optional[str] = None
+    try:
+        txt = accessible.get_text_iface()
+        if txt:
+            try:
+                val = Atspi.Text.get_text(accessible, 0, -1)
+            except Exception:
+                val = txt.get_text(0, -1)
+            if isinstance(val, str):
+                text = val[:200]
+    except Exception:
+        text = None
 
     # Get available actions
     actions: List[str] = []
@@ -224,6 +243,7 @@ def _node_to_dict(
         "name": name,
         "role": role,
         "description": desc,
+        "text": text,
         "bounds": bounds,
         "actions": actions,
         "states": states,

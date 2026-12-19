@@ -1,6 +1,6 @@
 # 架构总览
 
-> 适用版本：`v1.8.4`（三端版本号由 `.github/workflows/ci.yml` 强制一致）。本文描述「一核多壳」目标架构并如实标注当前实现差距。
+> 适用版本：`v1.9.0`（开发中；现状描述截至 v1.8.5；三端版本号由 `.github/workflows/ci.yml` 强制一致）。本文描述「一核多壳」目标架构并如实标注当前实现差距。
 
 ## 1. 一核多壳分层
 
@@ -23,7 +23,7 @@
 - **职责与依赖方向**：壳只做协议翻译与会话管理；内核承载协议客户端、护栏、视觉与语义；OS Seam 封装权限敏感 I/O。依赖严格单向：**壳 → 内核 → OS Seam**。
 - **两条禁令（目标态）**：
   1. **壳间不互调** — ✅ 已满足（MCP 壳与 DSH helper 各自直调内核）。
-  2. **护栏只长在内核** — ❌ 未满足（现状见 §6；S3 待偿还）。
+  2. **护栏只长在内核** — ❌ 未满足（现状见 §6；S3 合核待偿还：MCP 壳退化为 `dsh-helper.v1.json` 翻译层）。
 
 ## 2. 壳与协议面
 
@@ -34,7 +34,7 @@
 
 ## 3. 观测链路
 
-- **像素采集（`wayland/capture.py`）**：全屏与后台单窗优先走 `ext_image_copy_capture_v1`（SHM + `zwp_linux_dmabuf_v1` + `libgbm`，被遮挡窗口可抓帧）；Treeland `< 0.12.4` 由 `is_window_copy_capture_safe()` 拦截已知 UAF 崩溃。注：`screenshot.py` 中的 `capture_screenshot_raw()` 尚未优先调用原生 `capture_output_image()`，仍走 `grim -` → `deepin-screen-recorder` CLI 回退（G1 待修）。
+- **像素采集（`wayland/capture.py`）**：全屏与后台单窗走 `ext_image_copy_capture_v1`（SHM + `zwp_linux_dmabuf_v1` + `libgbm`，被遮挡窗口可抓帧）；`screenshot.py` 的 `capture_screenshot_raw()` 优先调用原生 `capture_output_image()`（`grim -` / DSR 仅兜底）；Treeland `< 0.12.4` 由 `is_window_copy_capture_safe()` 拦截已知 UAF 崩溃。
 - **语义观测（`dsh_helper/accessibility.py`、`atspi/tree.py`）**：`SnapshotStore` 维护活跃快照，按可信窗口原点 rebase；`resolve_window_bounds_with_source` 对可疑 AT-SPI 坐标标为 `atspi-suspect`；有效节点 `<5` 且未最小化时自动抓窗跑 RapidOCR 合成 `VirtualOcrNode`（剔除 SSD 标题栏）。
 - **坐标与 HiDPI（`wayland/outputs.py`）**：`zxdg_output_manager_v1` + `treeland_output_manager_v2` 识别逻辑分辨率、分数缩放与主屏；helper 暴露 `screenshot-pixels`，MCP 壳另支持 `normalized`（0–1000）与 `align_logical`。
 - **常驻监视器（`wayland/session_monitor.py`）**：`WaylandSessionMonitor` 单长连接订阅 foreign-toplevel 与 `treeland_active_notify_v1`，支持 `wl_output.name` 动态解析与 0.5–5s 指数退避重连（目前仅 helper 壳使用）。键盘锁定态经 `treeland_keyboard_state_notify_manager_v1` 短连接查询（`wayland/input_state.py`）。
@@ -60,6 +60,7 @@
 | `zwp_linux_dmabuf_v1` + `libgbm` | 遮挡窗口后台抓帧 | `wayland/capture.py` |
 | `treeland_foreign_toplevel_v3`（`zwlr_foreign_toplevel_v1` 降级） | 常驻窗口列表/状态/激活 | `wayland/session_monitor.py`、`toplevels.py` |
 | `treeland_active_notify_v1` | 左键/滚轮/拖拽活动感知（`inputGap`） | `wayland/session_monitor.py` |
+| `ext_idle_notifier_v1`（v2） | 键盘/鼠标移动/点击空闲感知（`inputGap`） | `wayland/session_monitor.py` |
 | `treeland_keyboard_state_notify_v1` | Caps/Num Lock 状态 | `wayland/input_state.py` |
 | `zwp_virtual_keyboard_v1` | 持久化虚拟键盘注入 | `wayland/virtual_keyboard.py` |
 | `ext_data_control_v1`（`zwlr` 降级） | 原生剪贴板读写还原 | `wayland/clipboard.py` |
@@ -71,7 +72,6 @@
 
 | 接口 | 说明 |
 | --- | --- |
-| `ext_idle_notifier_v1`（v2） | 键盘/鼠标移动/点击空闲感知，计划接入 `WaylandSessionMonitor` 补齐 `inputGap` 盲区 |
 | `zwlr_layer_shell_v1` + `treeland_dde_shell_manager_v2` | Linux animator 覆盖层（v1.9 规划） |
 | `wp_security_context_manager_v1` | 未来 Wayland 原生沙箱上下文 |
 | `treeland_capture_manager_v1` / `treeland_region_watch_manager_v1` / `xdg_activation_v1` / `xwindow_control` | 交互式截图、边缘监听、激活令牌、Xwayland 局部控制（按需评估） |
@@ -93,7 +93,8 @@
 | 机制 | helper 壳 | MCP 壳 | cua 适配器 | 备注 |
 | :--- | :---: | :---: | :---: | :--- |
 | held-input 逆序释放 | ✅ | ❌ | ❌ | 急停与退出均触发 |
-| `inputGap` 用户退让 | ✅（默认 0 关） | ❌ | ❌ | 仅接 `treeland_active_notify_v1`（漏键盘/移动，待接 `ext_idle_notifier_v1` v2） |
+| `inputGap` 用户退让 | ✅（默认 0 关） | ❌ | ❌ | 组合 `ext_idle_notifier_v1` v2 + `treeland_active_notify_v1`（覆盖键盘/移动/左键/滚轮/拖拽） |
+| 锁屏拒绝（`sessionLocked`） | ✅ | ❌ | ❌ | `org.freedesktop.login1` `LockedHint` + `SESSION_LOCKED` fail-closed |
 | 双 Esc kill switch | ✅ | ❌ | ❌ | 只读被动监听 evdev，绝不 `grab()` |
 | HITL 确认 / 审计日志 | ❌ | ✅ | ❌ | 默认均关闭，需显式开启 |
 | 密码框屏蔽（AT-SPI） | 部分 | 部分 | ❌ | 写入/动作拦截未全量覆盖，见 `SECURITY.md` §6 限制 9 |
@@ -104,13 +105,16 @@
 
 ## 7. 已知架构缺口
 
-1. **护栏未下沉内核**：见 §6 矩阵；下沉完成前，MCP 壳与 cua 适配器视为“无急停”形态。
-2. **硬编码语义**：`sessionLocked` 恒 `False`（可用 `org.freedesktop.login1` `LockedHint` 直接真实化）、`requestPermission` 恒 `granted`、`permissionStatus` 伪装 `platform: "windows"`（`dsh_helper/server.py` `_handle_permission_status`）。
+1. **护栏未合核**：见 §6 矩阵；S3 合核（MCP 壳退化为 helper 协议翻译层）完成前，MCP 壳与 cua 适配器视为“无急停”形态。
+2. **硬编码语义（部分已修）**：`sessionLocked` 已在 helper 壳接入 `org.freedesktop.login1` `LockedHint`；仍余 `requestPermission` 恒 `granted`、`permissionStatus` 伪装 `platform: "windows"`（`dsh_helper/server.py` `_handle_permission_status`）。
 3. **helper 内存无淘汰**：`SnapshotStore`、`_apps`、`_window_good_bounds`、`_stable_window_ids` 缺 LRU/TTL 淘汰。
 4. **错误码无枚举**：`HelperError.code` 与 schema `ErrorObject.code` 未固化 `x-error-codes`。
-5. **窗口逻辑三处实现 & 监视器未共享**：`windowing/treeland.py`、`wayland/toplevels.py`、`dsh_helper/server.py` 各自维护逻辑；常驻 `WaylandSessionMonitor` 仅服务 helper 壳，MCP 壳每次短连接。
+5. **窗口逻辑三处实现 & 监视器未共享**：`windowing/treeland.py`、`wayland/toplevels.py`、`dsh_helper/server.py` 各自维护逻辑；常驻 `WaylandSessionMonitor` 仅服务 helper 壳，MCP 壳每次短连接（S3 合核归一）。
 6. **CI 无真实桌面**：仅 `ubuntu-latest` 无头单测，缺 Treeland 自动化回归。
 7. **`CursorGuard` Wayland 坐标估计限制**：`restore_cursor`（`input/pointer.py`）无法读取真实光标坐标，依赖 `_last_cursor_x/y` 缓存（初值 `500, 500`），用户移鼠后开启可能导致光标回跳。
+8. **MCP 壳是第二条动作/观测管线**：`server.py` / `tool_handlers.py` 直调协议客户端而非经 `protocol/dsh-helper.v1.json`，与 helper 各自维护护栏与窗口逻辑；S3 合核目标为让 MCP 壳只做协议翻译。
+9. **MCP 树 bounds 未重定基**：`atspi/tree.py` 返回 AT-SPI SCREEN extents（GTK 实测为窗口相对坐标），而 helper 壳经 `resolve_window_bounds_with_source` 做了可信窗口原点重定基；MCP 壳坐标动作因此与 helper 壳不可比。方向：复用 helper 重定基，S3 合核归一（`E2E_TEST_PLAN.md` §8 ⑦）。
+10. **helper AT-SPI 应用匹配依赖合成器上报 pid**：headless treeland 上报的窗口 pid 不可信，`getApp` 已有窗口标题回退，但 `getState` 的 AppRecord→AT-SPI 应用匹配仍按 pid，退化为 OCR 虚拟节点。方向：`dsh_helper` 增加按标题/名称的 AT-SPI 应用回退匹配，并在沙箱外复核 pid 上报（`E2E_TEST_PLAN.md` §8 ⑥）。
 
 ## 8. 模块索引
 

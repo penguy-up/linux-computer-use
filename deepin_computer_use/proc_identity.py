@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from typing import Any, Optional
 
 
@@ -59,4 +60,51 @@ def is_password_role(role: Optional[str], accessible: Any = None) -> bool:
                 return True
         except Exception:
             pass
+    return False
+
+
+def is_session_locked(timeout_s: float = 0.5) -> bool:
+    """Query org.freedesktop.login1 LockedHint to detect whether the desktop session is locked."""
+    try:
+        res = subprocess.run(
+            [
+                "busctl",
+                "--system",
+                "get-property",
+                "org.freedesktop.login1",
+                "/org/freedesktop/login1/session/auto",
+                "org.freedesktop.login1.Session",
+                "LockedHint",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+        )
+        if res.returncode == 0:
+            val = (res.stdout or "").strip().lower()
+            if val == "b true":
+                return True
+            if val == "b false":
+                return False
+    except Exception:
+        pass
+
+    session_id = os.environ.get("XDG_SESSION_ID", "").strip()
+    if session_id:
+        try:
+            res = subprocess.run(
+                ["loginctl", "show-session", session_id, "-p", "LockedHint", "--value"],
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+            )
+            if res.returncode == 0:
+                val = (res.stdout or "").strip().lower()
+                if val == "yes":
+                    return True
+                if val == "no":
+                    return False
+        except Exception:
+            pass
+
     return False

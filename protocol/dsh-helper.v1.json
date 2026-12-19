@@ -573,12 +573,14 @@
     "LaunchResult": {
       "type": "object",
       "properties": {
+        "dispatched": { "type": "boolean" },
+        "foregroundChanged": { "type": "boolean" },
         "appHandle": { "type": "string", "minLength": 1 },
         "name": { "type": "string" },
         "running": { "type": "boolean" },
         "bundleId": { "type": "string" }
       },
-      "required": ["appHandle", "name", "running"]
+      "required": ["dispatched", "appHandle", "name", "running"]
     },
     "ActivateResult": {
       "type": "object",
@@ -619,7 +621,8 @@
     "SemanticActionResult": {
       "type": "object",
       "properties": {
-        "dispatched": { "type": "boolean" }
+        "dispatched": { "type": "boolean" },
+        "foregroundChanged": { "type": "boolean" }
       },
       "required": ["dispatched"]
     },
