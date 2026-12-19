@@ -297,6 +297,11 @@ def perform_toplevel_action(
 
         opcode = _ACTION_OPCODES[act] if is_treeland else _WLR_ACTION_OPCODES[act]
         if act in ("focus", "activate"):
+            states = handles[hid].get("states") or []
+            if "minimized" in states:
+                unmin_opcode = _ACTION_OPCODES["unminimize"] if is_treeland else _WLR_ACTION_OPCODES["unminimize"]
+                conn.send_msg(hid, unmin_opcode)
+                conn.roundtrip()
             conn.send_msg(hid, opcode, struct.pack("<I", seat_id))
         elif act == "fullscreen":
             # output=0 (null -> compositor choice)

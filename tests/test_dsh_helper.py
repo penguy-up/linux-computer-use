@@ -316,12 +316,15 @@ class TestServerProtocol:
 
             fake_win["minimized"] = True
             fake_win["states"] = ["minimized"]
+            # Simulate real Treeland behavior: ext-image-copy-capture-v1 still returns the
+            # last cached frame for a minimized window. Guard must reject BEFORE capturing.
             with patch(
                 "deepin_computer_use.dsh_helper.server.capture_window_image",
-                side_effect=TimeoutError("timed out"),
-            ), pytest.raises(HelperError) as exc_min:
+                return_value=(fake_img, {}),
+            ) as mock_cap, pytest.raises(HelperError) as exc_min:
                 srv._handle_request("s2", "screenshot", {"appHandle": app_handle, "windowId": wid}, False)
             assert exc_min.value.code == "WINDOW_MINIMIZED"
+            mock_cap.assert_not_called()
 
     def test_stable_window_id_when_first_window_closes(self, tmp_path):
         exe = tmp_path / "multi-app"
@@ -1133,3 +1136,202 @@ def test_resolve_window_bounds_uses_matching_display_scale_for_multi_monitor():
     assert bounds_hdmi["width"] == 800.0 and bounds_hdmi["height"] == 600.0
     assert src_edp == "pixel-size"
     assert bounds_edp["width"] == 400.0 and bounds_edp["height"] == 300.0
+
+
+class TestMinimizedWindowGuardsAndLaunchEnv:
+    """Regression tests for minimized guards, activate/show foregroundChanged, and Qt AT-SPI launch env."""
+
+    @staticmethod
+    def _make_server_and_app():
+        srv = CuaHelperServer(stdin=io.StringIO(), stdout=io.StringIO(), enable_monitor=False)
+        rec = AppRecord(
+            app_handle="app-min",
+            id="id-min",
+            identity="min-app",
+            name="MinApp",
+            bundle_id="org.demo.min",
+            running=True,
+            pid=5555,
+            app_id="org.demo.min",
+            executable_path="/usr/bin/min-app",
+            icon_path=None,
+        )
+        srv._apps[rec.app_handle] = rec
+        return srv, rec
+
+    def test_pointer_ops_reject_minimized_window_and_toggle_up_allowed(self):
+        srv, _ = self._make_server_and_app()
+        min_win = {
+            "id": 1,
+            "handle_id": 1,
+            "identifier": 1001,
+            "pid": 5555,
+            "app_id": "org.demo.min",
+            "title": "Min Window",
+            "states": ["minimized"],
+            "minimized": True,
+        }
+        bounds = {"x": 0.0, "y": 0.0, "width": 800.0, "height": 600.0}
+        with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[min_win]), patch(
+            "deepin_computer_use.dsh_helper.server.resolve_window_bounds", return_value=(bounds, "desktop")
+        ), patch("deepin_computer_use.dsh_helper.server.do_click") as mock_click, patch(
+            "deepin_computer_use.dsh_helper.server.mouse_up"
+        ) as mock_up:
+            wins = srv._handle_request("w1", "listWindows", {"appHandle": "app-min"}, False)
+            wid = wins[0]["windowId"]
+            assert wins[0]["isOnScreen"] is False
+
+            for method, params in [
+                ("click", {"appHandle": "app-min", "windowId": wid, "x": 10, "y": 10}),
+                ("mouseMove", {"appHandle": "app-min", "windowId": wid, "x": 10, "y": 10}),
+                ("drag", {"appHandle": "app-min", "windowId": wid, "fromX": 10, "fromY": 10, "toX": 50, "toY": 50}),
+                ("scroll", {"appHandle": "app-min", "windowId": wid, "x": 10, "y": 10, "deltaLinesX": 0, "deltaLinesY": -3}),
+                ("toggleMouse", {"appHandle": "app-min", "windowId": wid, "mouseButton": "left", "direction": "down"}),
+            ]:
+                with pytest.raises(HelperError) as exc:
+                    srv._handle_request("m1", method, params, False)
+                assert exc.value.code == "WINDOW_MINIMIZED", f"{method} should reject minimized window"
+
+            # Releasing a held button must remain allowed even if minimized.
+            res_up = srv._handle_request(
+                "u1",
+                "toggleMouse",
+                {"appHandle": "app-min", "windowId": wid, "mouseButton": "left", "direction": "up"},
+                False,
+            )
+            assert res_up["dispatched"] is True
+            mock_up.assert_called_once_with("left")
+            mock_click.assert_not_called()
+
+    def test_element_click_without_window_id_rejects_when_all_windows_minimized(self):
+        srv, _ = self._make_server_and_app()
+        min_win = {
+            "id": 1,
+            "handle_id": 1,
+            "identifier": 1002,
+            "pid": 5555,
+            "app_id": "org.demo.min",
+            "title": "Min Window",
+            "states": ["minimized"],
+            "minimized": True,
+        }
+        with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[min_win]), patch(
+            "deepin_computer_use.dsh_helper.accessibility._find_atspi_app", return_value=None
+        ):
+            st = srv._handle_request("g1", "getState", {"appHandle": "app-min"}, False)
+            with pytest.raises(HelperError) as exc:
+                srv._handle_request(
+                    "c1",
+                    "click",
+                    {"appHandle": "app-min", "snapshotId": st["snapshotId"], "elementId": "e1"},
+                    False,
+                )
+            assert exc.value.code == "WINDOW_MINIMIZED"
+
+    def test_activate_on_minimized_window_reports_real_foreground_change(self):
+        srv, _ = self._make_server_and_app()
+        min_win = {
+            "id": 1,
+            "handle_id": 1,
+            "identifier": 1003,
+            "pid": 5555,
+            "app_id": "org.demo.min",
+            "title": "Min Window",
+            "states": ["minimized"],
+            "minimized": True,
+            "activated": False,
+        }
+        with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[min_win]), patch(
+            "deepin_computer_use.dsh_helper.server.focus_window", return_value=True
+        ) as mock_focus, patch.object(
+            srv, "_get_active_window_token", side_effect=[("none",), ("ident", 1003)]
+        ):
+            res = srv._handle_request("act1", "activate", {"appHandle": "app-min"}, False)
+        mock_focus.assert_called_once_with("Min Window")
+        assert res["dispatched"] is True
+        assert res["foregroundChanged"] is True
+
+        # If focus_window returns True but active window did NOT change, foregroundChanged must be False.
+        with patch("deepin_computer_use.dsh_helper.server.list_windows", return_value=[min_win]), patch(
+            "deepin_computer_use.dsh_helper.server.focus_window", return_value=True
+        ), patch.object(
+            srv, "_get_active_window_token", return_value=("none",)
+        ), patch.object(
+            srv, "_detect_foreground_changed", return_value=False
+        ):
+            res2 = srv._handle_request("act2", "activate", {"appHandle": "app-min"}, False)
+        assert res2["dispatched"] is True
+        assert res2["foregroundChanged"] is False
+
+    def test_launch_app_record_sets_qt_atspi_env(self):
+        import os
+        from deepin_computer_use.dsh_helper.apps import launch_app_record
+
+        rec = AppRecord(
+            app_handle="app-qt",
+            id="id-qt",
+            identity="qt-app",
+            name="QtApp",
+            bundle_id=None,
+            running=False,
+            pid=None,
+            app_id="qt-app",
+            executable_path="/bin/true",
+            icon_path=None,
+        )
+        fake_proc = MagicMock(pid=9999)
+        with patch("deepin_computer_use.dsh_helper.apps.subprocess.Popen", return_value=fake_proc) as mock_popen, patch(
+            "deepin_computer_use.dsh_helper.apps.list_windows",
+            return_value=[{"pid": 9999, "app_id": "qt-app", "process_name": "qt-app"}],
+        ), patch("deepin_computer_use.dsh_helper.apps.read_process_start_time", return_value=123), patch.dict(
+            os.environ, {"DCU_QT_ACCESSIBILITY": "1"}, clear=False
+        ):
+            os.environ.pop("QT_LINUX_ACCESSIBILITY_ALWAYS_ON", None)
+            os.environ.pop("QT_ACCESSIBILITY", None)
+            launch_app_record(rec)
+        env_passed = mock_popen.call_args.kwargs["env"]
+        assert env_passed["QT_LINUX_ACCESSIBILITY_ALWAYS_ON"] == "1"
+        assert env_passed["QT_ACCESSIBILITY"] == "1"
+
+    def test_launch_app_record_injects_qt_atspi_env_for_ll_cli(self):
+        import os
+        from deepin_computer_use.dsh_helper.apps import launch_app_record
+
+        rec = AppRecord(
+            app_handle="app-ll",
+            id="id-ll",
+            identity="desktop:deepin-calculator",
+            name="Deepin Calculator",
+            bundle_id="deepin-calculator",
+            running=False,
+            pid=None,
+            app_id="deepin-calculator",
+            executable_path="/usr/bin/ll-cli",
+            icon_path=None,
+            desktop_id="deepin-calculator",
+        )
+        fake_proc = MagicMock(pid=9998)
+        with patch(
+            "deepin_computer_use.dsh_helper.apps._resolve_app_command",
+            return_value=(["/usr/bin/ll-cli", "run", "org.deepin.calculator", "--", "deepin-calculator"], "deepin-calculator"),
+        ), patch("deepin_computer_use.dsh_helper.apps.subprocess.Popen", return_value=fake_proc) as mock_popen, patch(
+            "deepin_computer_use.dsh_helper.apps.list_windows",
+            return_value=[{"pid": 9998, "app_id": "deepin-calculator", "process_name": "deepin-calculat"}],
+        ), patch("deepin_computer_use.dsh_helper.apps.read_process_start_time", return_value=456), patch.dict(
+            os.environ, {"DCU_QT_ACCESSIBILITY": "1"}, clear=False
+        ):
+            os.environ.pop("QT_LINUX_ACCESSIBILITY_ALWAYS_ON", None)
+            os.environ.pop("QT_ACCESSIBILITY", None)
+            launch_app_record(rec)
+        cmd_passed = mock_popen.call_args.args[0]
+        assert cmd_passed == [
+            "/usr/bin/ll-cli",
+            "run",
+            "--env",
+            "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1",
+            "--env",
+            "QT_ACCESSIBILITY=1",
+            "org.deepin.calculator",
+            "--",
+            "deepin-calculator",
+        ]

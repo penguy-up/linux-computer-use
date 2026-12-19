@@ -16,10 +16,11 @@ from typing import Any, Dict, List, Optional
 
 from PIL import Image
 
-from ..config import wayland_env
 from ..proc_identity import read_process_start_time
 from ..windowing.launcher import (
+    _inject_ll_cli_env,
     _iter_desktop_files,
+    _launch_env,
     _launch_via_am,
     _list_am_apps,
     _parse_desktop_entry,
@@ -541,9 +542,11 @@ def launch_app_record(record: AppRecord) -> Dict[str, Any]:
             cmd = [record.executable_path]
         if not cmd:
             raise HelperError("LAUNCH_FAILED", f"Cannot resolve launch command for '{record.name}'")
+        launch_env = _launch_env()
+        cmd = _inject_ll_cli_env(cmd, launch_env)
         proc = subprocess.Popen(
             cmd,
-            env=wayland_env(),
+            env=launch_env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

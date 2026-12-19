@@ -349,7 +349,10 @@ class SnapshotStore:
         atspi_app = _find_atspi_app(pid, app_id, app_name, pid_start_time=pid_start_time)
         if atspi_app is None:
             unreadable = True
-            lines.append(f"# Accessibility tree unavailable for {app_name} (AT-SPI app not registered)")
+            lines.append(
+                f"# Accessibility tree unavailable for {app_name} (AT-SPI app not registered; "
+                "Qt/DTK apps require QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 or QT_ACCESSIBILITY=1 at launch)"
+            )
             rebase: Tuple[float, float] = (0.0, 0.0)
         else:
             root = _find_atspi_window(atspi_app, window_title) if window_id is not None else atspi_app
@@ -592,7 +595,7 @@ class SnapshotStore:
         )
 
         ocr_truncated = False
-        lines.append("# RapidOCR virtual elements (AT-SPI sparse; click by elementId supported)")
+        lines.append("# RapidOCR virtual elements (AT-SPI unavailable or sparse; click by elementId supported)")
         # Map boxes to window-logical space first: boxes whose center falls inside the
         # SSD title bar are skipped without consuming max_elements quota.
         mapped = []

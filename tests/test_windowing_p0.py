@@ -38,7 +38,7 @@ def test_open_app_focuses_existing_window(monkeypatch):
     res = launcher.open_app("WeChatAppEx")
     assert res["success"] is True
     assert res["action"] == "focused_existing"
-    assert focused == ["495"]
+    assert focused == ["创座TRON"]
 
 
 def test_open_app_wakes_dock_app(monkeypatch):
@@ -153,7 +153,7 @@ def test_open_app_launches_via_application_manager(monkeypatch):
     assert res["action"] == "launched_am"
     assert res["app_id"] == "wechat"
     assert res["window"] == win
-    assert focused == ["500"]
+    assert focused == ["微信"]
 
 
 def test_xdg_desktop_precedence_and_id_masking(tmp_path, monkeypatch):
