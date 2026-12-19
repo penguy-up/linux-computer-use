@@ -79,9 +79,13 @@ jobs:
 
       - name: Run E2E smoke (Tier A, headless labwc)
         run: |
-          dbus-run-session -- .venv/bin/python tests/e2e/runner.py \
-            --tier A --desktop isolated --backend labwc --shell both --smoke \
-            --min-success 0.7 --json --out tests/e2e/out/e2e-results.jsonl
+          dbus-run-session -- sh -c '
+            gsettings set org.gnome.desktop.interface toolkit-accessibility true
+            /usr/libexec/at-spi-bus-launcher --launch-immediately &
+            exec .venv/bin/python tests/e2e/runner.py \
+              --tier A --desktop isolated --backend labwc --shell both --smoke \
+              --min-success 0.7 --json --out tests/e2e/out/e2e-results.jsonl
+          '
 
       - name: Upload E2E results
         if: always()

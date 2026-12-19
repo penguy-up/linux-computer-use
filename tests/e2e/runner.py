@@ -395,7 +395,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     records.append(_record(
         {"id": "T00", "title": "环境探针 + 能力矩阵", "group": "probe"},
         args.tier, "", t00_status,
-        ("caps=" + json.dumps(caps)) if t00_status == "PASS" else str(probe_error),
+        ("caps=" + json.dumps(caps) + " a11y_enabled=" + str(dprobe.get("a11y_enabled")))
+        if t00_status == "PASS" else str(probe_error),
         probe_elapsed, {}, [], fingerprint,
     ))
 

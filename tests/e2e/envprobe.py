@@ -47,6 +47,41 @@ def _atspi_importable() -> bool:
         return False
 
 
+def _a11y_bus_enabled():
+    """读会话总线上 org.a11y.Bus.IsEnabled（纯诊断，不参与 caps / 判定）。
+
+    全程 try/except：读不到返回 (None, 异常摘要)，摘要由调用方追加进 warnings。
+    不 import Atk/Gtk（Deepin 同时存在 GTK4，无版本 import 会冲突）。
+
+    兼容两种 at-spi2 布局：旧版 IsEnabled 在 org.a11y.Bus 接口（走缓存属性），
+    新版挪到 org.a11y.Status 接口（回退显式 Properties.Get）。
+    """
+    try:
+        import gi
+
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio, GLib
+
+        proxy = Gio.DBusProxy.new_for_bus_sync(
+            Gio.BusType.SESSION, Gio.DBusProxyFlags.NONE, None,
+            "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", None)
+        val = proxy.get_cached_property("IsEnabled")
+        if val is None:
+            # 新版 at-spi2：IsEnabled 属性挂在 org.a11y.Status 接口上
+            val = proxy.get_connection().call_sync(
+                "org.a11y.Bus", "/org/a11y/bus", "org.freedesktop.DBus.Properties",
+                "Get", GLib.Variant("(ss)", ("org.a11y.Status", "IsEnabled")),
+                GLib.VariantType("(v)"), Gio.DBusCallFlags.NONE, -1, None)[0]
+            # PyGObject 对 boxed v 变体可能已自动解包成 Python 值
+            while isinstance(val, GLib.Variant):
+                val = val.unpack()
+        elif isinstance(val, GLib.Variant):
+            val = val.unpack()
+        return bool(val), None
+    except Exception as exc:
+        return None, "a11y bus probe error: " + str(exc)
+
+
 def _detect_compositor() -> str:
     """尽力而为：在进程表里找已知合成器名。"""
     names = ("treeland", "labwc", "sway", "weston", "mutter", "kwin_wayland")
@@ -101,7 +136,12 @@ def host_probe() -> Dict[str, Any]:
 
 
 def desktop_probe(socket_path: Optional[str] = None) -> Dict[str, Any]:
-    """桌面侧体检：get_globals() 哈希 + 协议 caps。"""
+    """桌面侧体检：get_globals() 哈希 + 协议 caps；附 a11y 总线诊断。
+
+    返回 dict 含 a11y_enabled（True/False/None）与 warnings（探针异常摘要），
+    仅诊断用，不影响 caps 与任何 PASS/FAIL 判定。
+    """
+    a11y_enabled, a11y_warn = _a11y_bus_enabled()
     out: Dict[str, Any] = {
         "socket_path": socket_path or "",
         "globals_hash": "",
@@ -109,6 +149,8 @@ def desktop_probe(socket_path: Optional[str] = None) -> Dict[str, Any]:
         "interfaces": [],
         "error": None,
         "caps": {},
+        "a11y_enabled": a11y_enabled,
+        "warnings": [a11y_warn] if a11y_warn else [],
     }
     try:
         with WaylandConnection(socket_path=socket_path, timeout=4.0) as conn:
