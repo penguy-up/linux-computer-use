@@ -81,7 +81,7 @@ jobs:
         run: |
           dbus-run-session -- sh -c '
             gsettings set org.gnome.desktop.interface toolkit-accessibility true
-            /usr/libexec/at-spi-bus-launcher --launch-immediately --use-session-bus &
+            /usr/libexec/at-spi-bus-launcher --launch-immediately &
             export DCU_E2E_DIALOG_TOOLKIT=gtk
             .venv/bin/python tests/e2e/runner.py \
               --tier A --desktop isolated --backend labwc --shell both --smoke \
