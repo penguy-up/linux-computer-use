@@ -207,6 +207,14 @@ def copy_to_clipboard(text: str, socket_path: Optional[str] = None) -> bool:
     return False
 
 
+def _invalidate_ocr_cache() -> None:
+    try:
+        from ..vision.ocr import clear_ocr_cache
+        clear_ocr_cache()
+    except Exception:
+        pass
+
+
 def is_non_ascii_or_complex(text: str) -> bool:
     """Check whether text contains non-ASCII characters (e.g. Chinese, emojis) or newlines."""
     return any(ord(c) >= 128 or c in "\n\r\t" for c in text)
@@ -243,6 +251,7 @@ def type_text(
         try:
             from ..atspi.tree import set_element_value
             if set_element_value(app_name, element, text):
+                _invalidate_ocr_cache()
                 return True
         except Exception:
             pass
@@ -289,6 +298,7 @@ def type_text(
         try:
             vk = get_virtual_keyboard(socket_path=socket_path) if socket_path else get_virtual_keyboard()
             if vk.type_ascii(text, delay_ms=delay_ms):
+                _invalidate_ocr_cache()
                 return True
         except Exception:
             pass
@@ -306,6 +316,7 @@ def type_text(
                 cmd.extend(["--", text])
                 res = subprocess.run(cmd, env=env, capture_output=True, timeout=10)
                 if res.returncode == 0:
+                    _invalidate_ocr_cache()
                     return True
             except Exception:
                 pass
@@ -317,6 +328,7 @@ def type_text(
                 cmd = [wlrctl, "keyboard", "type", text]
                 res = subprocess.run(cmd, env=env, capture_output=True, timeout=10)
                 if res.returncode == 0:
+                    _invalidate_ocr_cache()
                     return True
             except Exception:
                 pass
@@ -329,6 +341,7 @@ def type_text(
                     cmd = [xdotool, "type", "--delay", str(delay_ms), text]
                     res = subprocess.run(cmd, env=env, capture_output=True, timeout=10)
                     if res.returncode == 0:
+                        _invalidate_ocr_cache()
                         return True
                 except Exception:
                     pass
@@ -354,6 +367,7 @@ def press_key(key_combo: str, restore_focus: bool = False, socket_path: Optional
         try:
             vk = get_virtual_keyboard(socket_path=socket_path) if socket_path else get_virtual_keyboard()
             if vk.press_key_combo(modifiers, key):
+                _invalidate_ocr_cache()
                 return True
         except Exception:
             pass
@@ -376,6 +390,7 @@ def press_key(key_combo: str, restore_focus: bool = False, socket_path: Optional
             try:
                 res = subprocess.run(cmd, env=env, capture_output=True, timeout=5)
                 if res.returncode == 0:
+                    _invalidate_ocr_cache()
                     return True
             except Exception:
                 pass
@@ -398,6 +413,7 @@ def press_key(key_combo: str, restore_focus: bool = False, socket_path: Optional
                     chord = "+".join(x_mods + [key]) if x_mods else key
                     res = subprocess.run([xdotool, "key", chord], env=env, capture_output=True, timeout=5)
                     if res.returncode == 0:
+                        _invalidate_ocr_cache()
                         return True
                 except Exception:
                     pass

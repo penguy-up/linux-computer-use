@@ -305,6 +305,88 @@ def test_virtual_keyboard_modifier_uppercase_does_not_add_shift(monkeypatch):
     assert mod_events[0] == virtual_keyboard.MODIFIER_BITS["shift"]
 
 
+def _make_fake_vk(monkeypatch):
+    import struct
+    from deepin_computer_use.wayland import virtual_keyboard
+
+    events = []
+
+    class FakeConn:
+        def __init__(self, socket_path=None, timeout=2.0):
+            self._next = 10
+
+        def connect(self):
+            return self
+
+        def bind(self, iface, max_version=1):
+            return 2 if iface == "wl_seat" else 3
+
+        def alloc_id(self):
+            self._next += 1
+            return self._next
+
+        def send_msg(self, oid, op, payload=b"", fds=None):
+            if oid >= 11:
+                if op == 1 and len(payload) == 12:
+                    _ts, code, state = struct.unpack_from("<III", payload, 0)
+                    events.append(("key", code, state))
+                elif op == 2 and len(payload) == 16:
+                    mask = struct.unpack_from("<IIII", payload, 0)[0]
+                    events.append(("mod", mask))
+
+        def roundtrip(self):
+            events.append(("roundtrip",))
+            return []
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(virtual_keyboard, "WaylandConnection", FakeConn)
+    vk = virtual_keyboard.WaylandVirtualKeyboard()
+    vk._ensure_connected()
+    events.clear()
+    return virtual_keyboard, vk, events
+
+
+def test_virtual_keyboard_type_ascii_sends_shift_key_and_modifiers_for_symbols(monkeypatch):
+    virtual_keyboard, vk, events = _make_fake_vk(monkeypatch)
+
+    assert vk.type_ascii("*24", delay_ms=0) is True
+    assert events == [
+        ("mod", virtual_keyboard.MODIFIER_BITS["shift"]),
+        ("roundtrip",),
+        ("key", 9, 1),
+        ("roundtrip",),
+        ("key", 9, 0),
+        ("roundtrip",),
+        ("mod", 0),
+        ("roundtrip",),
+        ("key", 3, 1),
+        ("roundtrip",),
+        ("key", 3, 0),
+        ("roundtrip",),
+        ("key", 5, 1),
+        ("roundtrip",),
+        ("key", 5, 0),
+        ("roundtrip",),
+    ]
+
+
+def test_virtual_keyboard_press_key_combo_sends_symmetric_modifier_keys(monkeypatch):
+    virtual_keyboard, vk, events = _make_fake_vk(monkeypatch)
+
+    assert vk.press_key_combo(["ctrl"], "c") is True
+    assert events == [
+        ("mod", virtual_keyboard.MODIFIER_BITS["ctrl"]),
+        ("roundtrip",),
+        ("key", 46, 1),
+        ("roundtrip",),
+        ("key", 46, 0),
+        ("mod", 0),
+        ("roundtrip",),
+    ]
+
+
 def test_hitl_confirmable_tools_declare_confirmed_schema():
     from deepin_computer_use.safety import HITL_CONFIRMABLE_TOOLS
     from deepin_computer_use.server import TOOLS_DEFINITIONS

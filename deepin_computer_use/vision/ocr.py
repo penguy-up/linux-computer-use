@@ -89,7 +89,7 @@ def extract_text_boxes(
     image: Image.Image,
     min_confidence: float = 0.5,
     max_side: int = 1280,
-    perceptual_threshold: int = 2,
+    perceptual_threshold: int = 0,
 ) -> List[Dict[str, Any]]:
     """Run local OCR on a PIL Image and return text boxes in image pixel coordinates."""
     import numpy as np

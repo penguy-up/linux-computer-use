@@ -256,3 +256,166 @@ def test_som_auto_ocr_threshold_skips_when_atspi_sufficient(monkeypatch):
     marks_run = som.collect_som_marks(img, {"scale_x": 1.0, "scale_y": 1.0}, auto_ocr_threshold=3)
     assert ocr_called[0] == 1
     assert len(marks_run) == 3
+
+
+def test_extract_text_boxes_default_disables_perceptual_stale_cache(monkeypatch):
+    from PIL import ImageDraw
+    from deepin_computer_use.vision import ocr
+
+    ocr.clear_ocr_cache()
+    calls = [0]
+
+    class FakeEngine:
+        def __call__(self, arr, use_cls=False):
+            calls[0] += 1
+            text = "74" if calls[0] == 1 else "888"
+            return [[[[10, 10], [50, 10], [50, 30], [10, 30]], text, 0.99]], [0.01]
+
+    monkeypatch.setattr(ocr, "_get_ocr_engine", lambda: FakeEngine())
+
+    img1 = Image.new("RGB", (300, 200), color=(255, 255, 255))
+    img2 = Image.new("RGB", (300, 200), color=(255, 255, 255))
+    ImageDraw.Draw(img2).rectangle([10, 10, 20, 20], fill=(0, 0, 0))
+
+    b1 = ocr.extract_text_boxes(img1)
+    b2 = ocr.extract_text_boxes(img2)
+    assert calls[0] == 2
+    assert b1[0]["text"] == "74"
+    assert b2[0]["text"] == "888"
+
+
+def test_som_window_local_marks_flagged_and_rejected_by_click_mark(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from deepin_computer_use.tool_handlers import handle_click_mark
+
+    monkeypatch.setattr("deepin_computer_use.atspi.get_accessibility_tree", lambda **kwargs: [])
+    monkeypatch.setattr(som, "is_ocr_available", lambda: (True, "ok"))
+    monkeypatch.setattr(
+        som,
+        "extract_text_boxes",
+        lambda img, min_confidence=0.55: [
+            {"text": "888", "confidence": 0.99, "x": 20, "y": 20, "width": 40, "height": 20, "center_x": 40, "center_y": 30},
+        ],
+    )
+
+    img = Image.new("RGB", (300, 200), color=(255, 255, 255))
+    marks = som.collect_som_marks(
+        img,
+        {"scale_x": 1.0, "scale_y": 1.0, "offset_x": 0.0, "offset_y": 0.0, "display_scale": 1.0},
+        click_mark_supported=False,
+        coordinate_space="window_local",
+    )
+    assert len(marks) == 1
+    assert marks[0]["click_mark_supported"] is False
+    assert marks[0]["coordinate_space"] == "window_local"
+
+    clicked = []
+    deps = SimpleNamespace(
+        get_som_mark=som.get_som_mark,
+        mouse_click=lambda *a, **kw: clicked.append(a),
+    )
+
+    class FakeServer:
+        async def _append_wait_and_screenshot(self, content, args):
+            return None
+
+    res = asyncio.run(handle_click_mark(FakeServer(), {"mark_id": 1}, deps))
+    assert res["isError"] is True
+    assert "window-local coordinates" in res["content"][0]["text"]
+    assert clicked == []
+
+
+def test_launcher_injects_qt_accessibility_env(monkeypatch):
+    from deepin_computer_use.windowing import launcher
+
+    monkeypatch.delenv("QT_LINUX_ACCESSIBILITY_ALWAYS_ON", raising=False)
+    monkeypatch.delenv("DCU_QT_ACCESSIBILITY", raising=False)
+    assert launcher._launch_env()["QT_LINUX_ACCESSIBILITY_ALWAYS_ON"] == "1"
+
+    monkeypatch.setenv("DCU_QT_ACCESSIBILITY", "0")
+    assert "QT_LINUX_ACCESSIBILITY_ALWAYS_ON" not in launcher._launch_env()
+
+
+def test_atspi_missing_app_returns_ocr_som_fallback_hint(monkeypatch):
+    from types import SimpleNamespace
+    from deepin_computer_use.atspi import tree
+
+    fake_desktop = SimpleNamespace(get_child_count=lambda: 0)
+    monkeypatch.setattr(tree, "HAVE_ATSPI", True)
+    monkeypatch.setattr(tree, "Atspi", SimpleNamespace(get_desktop=lambda _idx: fake_desktop))
+
+    res = tree.get_accessibility_tree(app_name="nonexistent-app-xyz")
+    assert "not found in accessibility bus" in res["error"]
+    assert "hint" in res
+    assert "find_text" in res["fallback_tools"]
+
+
+def test_single_window_som_hidpi_bounds_and_crop_guard(monkeypatch):
+    from deepin_computer_use import screenshot
+
+    captured = {}
+
+    monkeypatch.setattr(screenshot, "is_window_copy_capture_safe", lambda: (True, "ok"))
+    monkeypatch.setattr(
+        screenshot,
+        "capture_window_image",
+        lambda window, include_cursor=False: (
+            Image.new("RGB", (300, 200), color=(255, 255, 255)),
+            {
+                "capture_backend": "ext_image_copy_capture_v1",
+                "window_app_id": "deepin-calculator",
+                "window_title": "计算器",
+            },
+        ),
+    )
+    monkeypatch.setattr(
+        screenshot,
+        "get_displays",
+        lambda: [{"name": "eDP-1", "x": 0, "y": 0, "width": 1706, "height": 1066, "scale": 1.5, "primary": True}],
+    )
+    monkeypatch.setattr(
+        screenshot,
+        "get_desktop_geometry",
+        lambda displays: {"primary_scale": 1.5, "origin_x": 0, "origin_y": 0, "logical_width": 1706, "logical_height": 1066},
+    )
+    monkeypatch.setattr(
+        screenshot,
+        "find_window_bounds",
+        lambda target: {
+            "app_name": "deepin-calculator",
+            "window_title": "计算器",
+            "bounds": {"x": 300, "y": 150, "width": 450, "height": 300},
+        },
+    )
+
+    def fake_collect(img, mapping, **kwargs):
+        captured["mapping"] = dict(mapping)
+        captured["kwargs"] = dict(kwargs)
+        return []
+
+    monkeypatch.setattr(som, "collect_som_marks", fake_collect)
+
+    shot = screenshot.capture_screenshot(window="calc", som=True, output_format="png")
+    assert shot["click_mark_supported"] is True
+    assert shot["display_scale"] == 1.5
+    assert captured["mapping"] == {
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "offset_x": 200,
+        "offset_y": 100,
+        "display_scale": 1.5,
+    }
+    assert captured["kwargs"]["app_name"] == "deepin-calculator"
+    assert captured["kwargs"]["click_mark_supported"] is True
+
+    # With crop_rect, click_mark must be disabled conservatively to avoid dropping crop offset
+    shot_crop = screenshot.capture_screenshot(
+        window="calc",
+        crop_rect={"x": 10, "y": 10, "width": 100, "height": 100},
+        som=True,
+        output_format="png",
+    )
+    assert shot_crop["click_mark_supported"] is False
+    assert captured["kwargs"]["click_mark_supported"] is False
+    assert captured["kwargs"]["coordinate_space"] == "window_local"

@@ -100,11 +100,15 @@ def parse_activity_events(
             continue
         if op == 0 and len(payload) >= 8:  # activity_changed(reason, state)
             reason, state = struct.unpack_from("<II", payload, 0)
-            parsed.append({
+            entry: Dict[str, Any] = {
                 "type": "activity",
                 "source": _ACTIVITY_SOURCES.get(reason, f"unknown({reason})"),
                 "state": _ACTIVITY_STATES.get(state, f"unknown({state})"),
-            })
+            }
+            if reason == 1:
+                entry["pulse"] = True
+                entry["direction"] = "up" if state == 1 else "down"
+            parsed.append(entry)
         elif op == 1 and len(payload) >= 4:  # drag_changed(state)
             (state,) = struct.unpack_from("<I", payload, 0)
             parsed.append({

@@ -142,6 +142,30 @@ def _find_atspi_window(atspi_app: Any, title: Optional[str]) -> Optional[Any]:
         return None
 
 
+def _resolve_window_scale(win_info: Dict[str, Any]) -> float:
+    """Resolve the logical display scale for a window from its outputs, falling back to primary/first display."""
+    try:
+        displays = get_displays()
+    except Exception:
+        return 1.0
+    if not displays:
+        return 1.0
+
+    raw_outputs = win_info.get("outputs") or []
+    win_outputs = {str(o).strip().lower() for o in raw_outputs if o}
+    if win_outputs:
+        for d in displays:
+            dname = str(d.get("name") or "").strip().lower()
+            if dname and dname in win_outputs:
+                return float(d.get("scale", 1.0) or 1.0)
+
+    for d in displays:
+        if d.get("primary"):
+            return float(d.get("scale", 1.0) or 1.0)
+
+    return float(displays[0].get("scale", 1.0) or 1.0)
+
+
 def resolve_window_bounds_with_source(
     win_info: Dict[str, Any],
     app_name: Optional[str] = None,
@@ -150,13 +174,7 @@ def resolve_window_bounds_with_source(
 ) -> Tuple[Dict[str, float], str]:
     """Resolve global logical window bounds {x, y, width, height} and its source."""
     geom = _safe_desktop_geometry()
-    scale = 1.0
-    try:
-        displays = get_displays()
-        if displays:
-            scale = float(displays[0].get("scale", 1.0) or 1.0)
-    except Exception:
-        scale = 1.0
+    scale = _resolve_window_scale(win_info)
 
     atspi_app = _find_atspi_app(
         win_info.get("pid") if isinstance(win_info.get("pid"), int) else None,

@@ -139,11 +139,15 @@ class WaylandSessionMonitor:
                     return
                 if op == 0 and len(payload) >= 8:  # activity_changed(reason, state)
                     reason, state = struct.unpack_from("<II", payload, 0)
-                    was_active = self._user_active
-                    self._user_active = state == 1
-                    if state == 1 or was_active:
+                    if reason == 1:  # wheel is a discrete per-event pulse, not a persistent state
                         self._last_user_activity_ts = now
                         self._last_activity_source = _ACTIVITY_SOURCES.get(reason, f"unknown({reason})")
+                    else:
+                        was_active = self._user_active
+                        self._user_active = state == 1
+                        if state == 1 or was_active:
+                            self._last_user_activity_ts = now
+                            self._last_activity_source = _ACTIVITY_SOURCES.get(reason, f"unknown({reason})")
                 elif op == 1 and len(payload) >= 4:  # drag_changed(state)
                     (state,) = struct.unpack_from("<I", payload, 0)
                     was_dragging = self._user_dragging

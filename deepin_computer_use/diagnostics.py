@@ -181,6 +181,23 @@ def doctor_report() -> Dict[str, Any]:
         "detail": atspi_detail,
     })
 
+    # 7a. Qt / DTK Accessibility Env
+    qt_a11y = os.environ.get("QT_LINUX_ACCESSIBILITY_ALWAYS_ON", "").strip()
+    checks.append({
+        "component": "Qt Accessibility (QT_LINUX_ACCESSIBILITY_ALWAYS_ON)",
+        "status": "PASS" if qt_a11y == "1" else "INFO",
+        "detail": (
+            "Enabled globally (QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1)"
+            if qt_a11y == "1"
+            else "Not set globally; pre-launched Qt/DTK apps may omit AT-SPI trees (open_app injects it for new launches)"
+        ),
+        "recommendation": (
+            "Already enabled."
+            if qt_a11y == "1"
+            else "Export QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 in session if AT-SPI access to pre-launched Qt apps is needed, or use OCR/SoM fallback."
+        ),
+    })
+
     # 7b. Local OCR Engine (RapidOCR)
     try:
         from .vision.ocr import is_ocr_available
