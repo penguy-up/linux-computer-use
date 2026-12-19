@@ -8,12 +8,12 @@
 
 简体中文 | [English](README.en.md)
 
-面向 **Deepin OS V25 / 27（Treeland Wayland 合成器）** 的「一核多壳 · 人机共存」**Computer Use（桌面交互）运行时**。
+面向任意 Agent 宿主的 **Deepin OS V25 / 27（Treeland Wayland 合成器）** 原生 **Computer Use 底座**——架构上采用「一核多壳 · 人机共存」。
 
-本项目采用纯 Python 原生实现 Wayland / Treeland 协议与 AT-SPI2 语义控制（`py3-none-any`，免编译二进制），针对 Agent 自动化中**“不与用户争抢物理鼠标与键盘焦点”**的核心需求提供完整的防抢占、隔离虚拟桌面与安全护栏，并对外提供三种一等接入形态：
+本项目采用纯 Python 原生实现 Wayland / Treeland 协议与 AT-SPI2 语义控制（`py3-none-any`，免编译二进制），针对 Agent 自动化中**“不与用户争抢物理鼠标与键盘焦点”**的核心需求提供隔离并发、人机共存与安全护栏，并对外并列服务两大主力入口与一个可选桥接层：
 
-- **🔌 [DeepSeek Harness 原生 CUA 插件](packages/dsh-cua-linux/README.md)**（`dsh-deepin-cua`）：直接对接 `@deepseek-ai/dsh-cua`，开箱解锁 `cua_run_code` 持久化对象、按应用授权弹窗、Wayland 后台单窗抓帧、AT-SPI2 Level 4 语义操作与 `heldInputs` 异常自动释放。
-- **🧰 标准 MCP Server**（`deepin-computer-use`）：46 个开箱即用工具，兼容 Claude Desktop、Antigravity、Cursor、Codex 与 DeepSeek Harness。
+- **🔌 [DeepSeek Harness 原生 CUA 插件](packages/dsh-cua-linux/README.md)**（`dsh-deepin-cua`，**DSH 推荐方式**）：直接对接 `@deepseek-ai/dsh-cua`，开箱解锁 `cua_run_code` 持久化对象、按应用授权弹窗、Wayland 后台单窗抓帧、AT-SPI2 Level 4 语义操作与 `heldInputs` 异常自动释放。
+- **🧰 标准 MCP Server**（`deepin-computer-use`，**Antigravity App 等客户端推荐方式**）：47 个开箱即用工具，兼容 Antigravity、Claude Desktop、Cursor、Codex 与 DeepSeek Harness。
 - **🧩 `trycua/cua` 兼容适配器**：零依赖 `DeepinCuaInterface` / `DeepinCuaComputer`（详见 [docs/CUA_ADAPTER.md](docs/CUA_ADAPTER.md)）。
 
 ```mermaid
@@ -133,7 +133,7 @@ uvx --from git+https://github.com/penguy-up/linux-computer-use.git deepin-comput
 
 ---
 
-## 支持的 MCP Tools（46 个）
+## 支持的 MCP Tools（47 个）
 
 <details>
 <summary>点击展开完整 MCP 工具清单（截图 / 窗口 / 键鼠 / 视觉 OCR / 无障碍 / 隔离虚拟桌面 / 诊断）</summary>
@@ -193,7 +193,7 @@ uvx --from git+https://github.com/penguy-up/linux-computer-use.git deepin-comput
 
 ## 系统环境与权限配置
 
-1. **确认桌面会话环境变量**（Deepin V25 Treeland 默认通常为 `WAYLAND_DISPLAY=treeland.socket`、`DISPLAY=:1`、`XDG_RUNTIME_DIR=/run/user/$(id -u)`）：
+1. **确认桌面会话环境变量**（Deepin OS V25 / 27 Treeland 默认通常为 `WAYLAND_DISPLAY=treeland.socket`、`DISPLAY=:1`、`XDG_RUNTIME_DIR=/run/user/$(id -u)`）：
 
 ```bash
 echo "WAYLAND_DISPLAY=$WAYLAND_DISPLAY DISPLAY=$DISPLAY XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
@@ -224,6 +224,8 @@ deepin-computer-use --screenshot test.png
 
 ## HITL 安全护栏、审计日志与可选配置
 
+> **当前安全姿态提示（v1.8.4）**：`DCU_HITL_MODE` 与 `DCU_AUDIT_LOG` 默认关闭且当前仅在 **MCP 壳**生效；双 Esc 急停与 `heldInputs` 释放当前仅在 **DSH helper 壳**生效；`DCU_INPUT_GAP_MS` 默认为 `0`（关闭，需显式配置）。护栏正在按路线图下沉内核以实现三壳对等，完整威胁模型与限制请见 [docs/SECURITY.md](docs/SECURITY.md)。
+
 ```bash
 export DCU_HITL_MODE=confirm          # off (默认) | confirm (高危快捷键/破坏性命令/支付删除关键词) | strict (额外拦截关闭窗口与停止隔离会话)
 export DCU_HITL_REQUIRE_TOKEN=1       # 可选：强制要求服务端签发的一次性 confirmation_token（防注入）
@@ -251,9 +253,14 @@ python3 -m deepin_computer_use --export-audit /tmp/dcu-audit.jsonl --output /tmp
 
 ---
 
-## 演进路线图与单元测试
+## 项目文档
 
-- 演进路线图与架构对比详见：[docs/EVOLUTION_ROADMAP.md](docs/EVOLUTION_ROADMAP.md)
+- [项目宪章](docs/PROJECT_CHARTER.md)：背景、需求、目标、负面清单与指标。
+- [架构总览](docs/ARCHITECTURE.md)：一核多壳架构与协议设计。
+- [安全策略](docs/SECURITY.md)：安全护栏与隐私基线。
+- [贡献与发布规范](CONTRIBUTING.md)：开发环境、测试、提交与发版规范。
+- [演进路线图](docs/EVOLUTION_ROADMAP.md)：已完成里程碑与下一步规划。
+- [trycua 适配器](docs/CUA_ADAPTER.md)：trycua/cua 适配器使用说明。
 - 运行单元测试：
 
 ```bash

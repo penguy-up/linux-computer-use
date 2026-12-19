@@ -1,5 +1,8 @@
 # DeepSeek Harness 与 Linux Wayland 计算机使用（Computer Use）方案优化与二次审查报告
 
+> **⚠️ 历史归档声明（2026-12-19）**：本文写于 2026-09-15，为早期设计调研笔记，部分结论已过时，现行架构与目标请以 [PROJECT_CHARTER.md](PROJECT_CHARTER.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md) 为准。
+> 已知过期点：`ext_image_copy_capture_v1`、`treeland_foreign_toplevel_v3`、持久化 `zwp_virtual_keyboard_v1` 与 `ext_data_control_v1` 现已成为主力原生实现（而非实验阶段）；`pointer.py` 静默 `return True` 等问题已修复；文中“准确率 70%→95%”等比例为历史估算，未经项目真机 E2E 实测。
+
 ## 目录
 1. [方案背景与 DeepSeek Harness 架构剖析](#一-方案背景与-deepseek-harness-架构剖析)
 2. [Cua Driver 的 Wayland/wlroots 核心实现机制](#二-cua-driver-的-waylandwlroots-核心实现机制)

@@ -8,12 +8,12 @@
 
 [简体中文](README.md) | English
 
-A **"One Core, Multiple Surfaces · Human-Agent Coexistence"** **Computer Use** runtime tailored for **Deepin OS V25 / 27** running the **Treeland** Wayland compositor.
+A native **Deepin OS V25 / 27 (Treeland Wayland)** **Computer Use** runtime for any agent host — architected around **"One Core, Multiple Surfaces · Human-Agent Coexistence"**.
 
-Implemented in pure Python (`py3-none-any`, zero bundled native binaries) over native Wayland/Treeland protocols and AT-SPI2, it is designed so AI agents never hijack the user's physical mouse or keyboard focus, and exposes three first-class integrations from one runtime:
+Implemented in pure Python (`py3-none-any`, zero bundled native binaries) over native Wayland/Treeland protocols and AT-SPI2, it is designed so AI agents never hijack the user's physical mouse or keyboard focus, serving two primary integration paths plus one optional adapter:
 
-- **🔌 [Native DeepSeek Harness CUA Plugin](packages/dsh-cua-linux/README.md)** (`dsh-deepin-cua`): Plugs directly into `@deepseek-ai/dsh-cua` for persistent `cua_run_code` objects, per-application authorization prompts, Wayland background window capture, AT-SPI2 Level 4 semantic actions, and `heldInputs` auto-release.
-- **🧰 Standard MCP Server** (`deepin-computer-use`): 46 tools compatible with Claude Desktop, Antigravity, Cursor, Codex, and DeepSeek Harness.
+- **🔌 [Native DeepSeek Harness CUA Plugin](packages/dsh-cua-linux/README.md)** (`dsh-deepin-cua`, **recommended for DSH**): Plugs directly into `@deepseek-ai/dsh-cua` for persistent `cua_run_code` objects, per-application authorization prompts, Wayland background window capture, AT-SPI2 Level 4 semantic actions, and `heldInputs` auto-release.
+- **🧰 Standard MCP Server** (`deepin-computer-use`, **recommended for Antigravity App & other MCP clients**): 47 tools compatible with Antigravity, Claude Desktop, Cursor, Codex, and DeepSeek Harness.
 - **🧩 `trycua/cua` Adapter**: Zero-dependency `DeepinCuaInterface` / `DeepinCuaComputer` (see [docs/CUA_ADAPTER.md](docs/CUA_ADAPTER.md)).
 
 ```mermaid
@@ -133,7 +133,7 @@ uvx --from git+https://github.com/penguy-up/linux-computer-use.git deepin-comput
 
 ---
 
-## Supported MCP Tools (46)
+## Supported MCP Tools (47)
 
 <details>
 <summary>Expand full MCP tool reference</summary>
@@ -170,7 +170,7 @@ uvx --from git+https://github.com/penguy-up/linux-computer-use.git deepin-comput
 
 ## System & Permission Setup
 
-1. **Verify Wayland session env vars** (Deepin V25 Treeland defaults: `WAYLAND_DISPLAY=treeland.socket`, `DISPLAY=:1`, `XDG_RUNTIME_DIR=/run/user/$(id -u)`):
+1. **Verify Wayland session env vars** (Deepin OS V25 / 27 Treeland defaults: `WAYLAND_DISPLAY=treeland.socket`, `DISPLAY=:1`, `XDG_RUNTIME_DIR=/run/user/$(id -u)`):
 
 ```bash
 echo "WAYLAND_DISPLAY=$WAYLAND_DISPLAY DISPLAY=$DISPLAY XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
@@ -201,6 +201,8 @@ deepin-computer-use --screenshot screenshot.png
 
 ## HITL Safety Guard, Audit Log & Optional Config
 
+> **Current Security Posture (v1.8.4)**: `DCU_HITL_MODE` and `DCU_AUDIT_LOG` default to off and currently apply only to the **MCP shell**; double-Esc kill switch and `heldInputs` release currently apply only to the **DSH helper shell**; `DCU_INPUT_GAP_MS` defaults to `0` (opt-in). Sinking all guardrails into the core for 3-shell parity is scheduled on the roadmap; see [docs/SECURITY.md](docs/SECURITY.md) for the full threat model and known limitations.
+
 ```bash
 export DCU_HITL_MODE=confirm          # off (default) | confirm | strict
 export DCU_HITL_REQUIRE_TOKEN=1       # Require server-issued one-time confirmation_token
@@ -228,9 +230,14 @@ python3 -m deepin_computer_use --export-audit /tmp/dcu-audit.jsonl --output /tmp
 
 ---
 
-## Roadmap & Tests
+## Project Docs
 
-- Evolution Roadmap & DSH CUA parity analysis: [docs/EVOLUTION_ROADMAP.md](docs/EVOLUTION_ROADMAP.md)
+- [Project Charter](docs/PROJECT_CHARTER.md): background, requirements, goals, non-goals & metrics.
+- [Architecture Overview](docs/ARCHITECTURE.md): one-core-multi-shell architecture & protocol design.
+- [Security Policy](docs/SECURITY.md): safety guardrails & privacy baseline.
+- [Contributing & Release Guide](CONTRIBUTING.md): dev environment, tests, commits & release rules.
+- [Evolution Roadmap](docs/EVOLUTION_ROADMAP.md): landed milestones & next steps.
+- [trycua Adapter](docs/CUA_ADAPTER.md): trycua/cua adapter usage.
 - Run unit tests:
 
 ```bash

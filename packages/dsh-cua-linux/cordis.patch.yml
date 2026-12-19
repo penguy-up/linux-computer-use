@@ -1,4 +1,4 @@
-# Enable DeepSeek Harness Computer Use on Linux (Deepin 25 / Treeland Wayland)
+# Enable DeepSeek Harness Computer Use on Linux (Deepin 25 / 27 Treeland Wayland)
 - id: ui-cua
   disabled: false
   config:

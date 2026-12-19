@@ -1,4 +1,4 @@
-# `trycua/cua` 兼容后端适配器（Deepin OS V25 / Treeland）
+# `trycua/cua` 兼容后端适配器（Deepin OS V25 / 27 · Treeland）
 
 `deepin_computer_use.adapters.cua_backend` 提供了一层零外部依赖的异步适配器（`DeepinCuaComputer` / `DeepinCuaInterface`），将本项目的 Wayland 原生截屏、键鼠注入、剪贴板、窗口管理与 OCR/SoM 能力对齐到 `trycua/cua` 的 `computer.interface` 调用规范。
 
@@ -49,7 +49,7 @@ async def main():
 asyncio.run(main())
 ```
 
-> **提示**：在 Deepin 25 默认仅安装 `treeland` 时，Headless 虚拟桌面支持截屏、虚拟键盘、剪贴板与窗口管理；如需在虚拟桌面内注入虚拟鼠标事件（`zwlr_virtual_pointer_manager_v1`），安装 `labwc` 或 `sway` 即可（`sudo apt install labwc`）。
+> **提示**：在 Deepin OS V25 / 27 默认仅安装 `treeland` 时，Headless 虚拟桌面支持截屏、虚拟键盘、剪贴板与窗口管理；如需在虚拟桌面内注入虚拟鼠标事件（`zwlr_virtual_pointer_manager_v1`），安装 `labwc` 或 `sway` 即可（`sudo apt install labwc`）。
 
 ## 已对齐接口清单
 

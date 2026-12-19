@@ -64,7 +64,10 @@ dsh plugin add https://github.com/penguy-up/linux-computer-use/releases/latest/d
 # Enable AT-SPI2 accessibility (recommended for Level 4 background control)
 gsettings set org.gnome.desktop.interface toolkit-accessibility true
 
-# Optional: grant /dev/uinput access for hardware absolute pointer
+# Optional: grant /dev/uinput access for hardware absolute pointer.
+# If installed via `dsh plugin add` (.tgz without cloning this repo), scripts/ is not present locally;
+# either run the script from a cloned checkout or add your user to the `input` group and re-login:
+#   sudo usermod -aG input "$USER"
 ./scripts/setup_permissions.sh
 
 # Verify Wayland protocols, AT-SPI2, and permissions
