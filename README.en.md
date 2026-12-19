@@ -12,13 +12,13 @@ A **"One Core, Multiple Surfaces · Human-Agent Coexistence"** **Computer Use** 
 
 Implemented in pure Python (`py3-none-any`, zero bundled native binaries) over native Wayland/Treeland protocols and AT-SPI2, it is designed so AI agents never hijack the user's physical mouse or keyboard focus, and exposes three first-class integrations from one runtime:
 
-- **🔌 [Native DeepSeek Harness CUA Plugin](packages/dsh-cua-linux/README.md)** (`@penguy-up/dsh-cua-linux`): Plugs directly into `@deepseek-ai/dsh-cua` for persistent `cua_run_code` objects, per-application authorization prompts, Wayland background window capture, AT-SPI2 Level 4 semantic actions, and `heldInputs` auto-release.
+- **🔌 [Native DeepSeek Harness CUA Plugin](packages/dsh-cua-linux/README.md)** (`dsh-deepin-cua`): Plugs directly into `@deepseek-ai/dsh-cua` for persistent `cua_run_code` objects, per-application authorization prompts, Wayland background window capture, AT-SPI2 Level 4 semantic actions, and `heldInputs` auto-release.
 - **🧰 Standard MCP Server** (`deepin-computer-use`): 46 tools compatible with Claude Desktop, Antigravity, Cursor, Codex, and DeepSeek Harness.
 - **🧩 `trycua/cua` Adapter**: Zero-dependency `DeepinCuaInterface` / `DeepinCuaComputer` (see [docs/CUA_ADAPTER.md](docs/CUA_ADAPTER.md)).
 
 ```mermaid
 flowchart LR
-  DSH["DeepSeek Harness<br/>(@penguy-up/dsh-cua-linux)"] --> Helper["dsh_helper<br/>(NDJSON stdio)"]
+  DSH["DeepSeek Harness<br/>(dsh-deepin-cua)"] --> Helper["dsh_helper<br/>(NDJSON stdio)"]
   MCP["MCP Clients<br/>(Claude / Cursor / Antigravity / DSH)"] --> Server["MCP Server<br/>(deepin-computer-use)"]
   CUA["trycua/cua<br/>(DeepinCuaInterface)"] --> Core
   Helper --> Core["deepin_computer_use Runtime"]
@@ -46,7 +46,7 @@ sudo apt install python3-gi gir1.2-atspi-2.0
 2. **Install the prebuilt DSH plugin** from [GitHub Releases](https://github.com/penguy-up/linux-computer-use/releases):
 
 ```bash
-dsh plugin add https://github.com/penguy-up/linux-computer-use/releases/latest/download/penguy-up-dsh-cua-linux.tgz
+dsh plugin add https://github.com/penguy-up/linux-computer-use/releases/latest/download/dsh-deepin-cua.tgz
 ```
 
 3. **Restart your DeepSeek Harness service/app**, then manage permissions under **Settings → Plugins → Computer Use** and use `cua` / `cua_run_code` in sessions. See [packages/dsh-cua-linux/README.md](packages/dsh-cua-linux/README.md).

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deepin-computer-use"
-version = "1.8.3"
+version = "1.8.4"
 description = "Computer Use MCP Server tailored for Deepin OS V25 (Treeland Wayland compositor)"
 readme = "README.md"
 requires-python = ">=3.10"

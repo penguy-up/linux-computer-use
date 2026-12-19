@@ -12,13 +12,13 @@
 
 本项目采用纯 Python 原生实现 Wayland / Treeland 协议与 AT-SPI2 语义控制（`py3-none-any`，免编译二进制），针对 Agent 自动化中**“不与用户争抢物理鼠标与键盘焦点”**的核心需求提供完整的防抢占、隔离虚拟桌面与安全护栏，并对外提供三种一等接入形态：
 
-- **🔌 [DeepSeek Harness 原生 CUA 插件](packages/dsh-cua-linux/README.md)**（`@penguy-up/dsh-cua-linux`）：直接对接 `@deepseek-ai/dsh-cua`，开箱解锁 `cua_run_code` 持久化对象、按应用授权弹窗、Wayland 后台单窗抓帧、AT-SPI2 Level 4 语义操作与 `heldInputs` 异常自动释放。
+- **🔌 [DeepSeek Harness 原生 CUA 插件](packages/dsh-cua-linux/README.md)**（`dsh-deepin-cua`）：直接对接 `@deepseek-ai/dsh-cua`，开箱解锁 `cua_run_code` 持久化对象、按应用授权弹窗、Wayland 后台单窗抓帧、AT-SPI2 Level 4 语义操作与 `heldInputs` 异常自动释放。
 - **🧰 标准 MCP Server**（`deepin-computer-use`）：46 个开箱即用工具，兼容 Claude Desktop、Antigravity、Cursor、Codex 与 DeepSeek Harness。
 - **🧩 `trycua/cua` 兼容适配器**：零依赖 `DeepinCuaInterface` / `DeepinCuaComputer`（详见 [docs/CUA_ADAPTER.md](docs/CUA_ADAPTER.md)）。
 
 ```mermaid
 flowchart LR
-  DSH["DeepSeek Harness<br/>(@penguy-up/dsh-cua-linux)"] --> Helper["dsh_helper<br/>(NDJSON stdio)"]
+  DSH["DeepSeek Harness<br/>(dsh-deepin-cua)"] --> Helper["dsh_helper<br/>(NDJSON stdio)"]
   MCP["MCP Clients<br/>(Claude / Cursor / Antigravity / DSH)"] --> Server["MCP Server<br/>(deepin-computer-use)"]
   CUA["trycua/cua<br/>(DeepinCuaInterface)"] --> Core
   Helper --> Core["deepin_computer_use 运行时"]
@@ -46,7 +46,7 @@ sudo apt install python3-gi gir1.2-atspi-2.0
 2. **一键安装 DSH 插件**（从 [GitHub Releases](https://github.com/penguy-up/linux-computer-use/releases) 获取预构建 `.tgz`）：
 
 ```bash
-dsh plugin add https://github.com/penguy-up/linux-computer-use/releases/latest/download/penguy-up-dsh-cua-linux.tgz
+dsh plugin add https://github.com/penguy-up/linux-computer-use/releases/latest/download/dsh-deepin-cua.tgz
 ```
 
 3. **重启 DeepSeek Harness 服务/应用**后，即可在 **设置 → 插件 → 自动电脑操作** 中管理权限，并在对话中使用原生 `cua` / `cua_run_code`。详见 [packages/dsh-cua-linux/README.md](packages/dsh-cua-linux/README.md)。

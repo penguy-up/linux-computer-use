@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/penguy-up/linux-computer-use/protocol/dsh-helper.v1.json",
   "title": "Deepin Computer Use DSH Helper NDJSON Protocol v1",
-  "description": "Wire contract between @penguy-up/dsh-cua-linux (TypeScript) and deepin_computer_use.dsh_helper / future Rust dcu dsh-helper over stdio NDJSON.",
+  "description": "Wire contract between dsh-deepin-cua (TypeScript) and deepin_computer_use.dsh_helper / future Rust dcu dsh-helper over stdio NDJSON.",
   "x-dsh-compatibility": ">=0.3.0-rc.2 <0.4.0-0",
   "x-dsh-verified-release": "0.3.0-rc.4",
   "x-public-methods": [

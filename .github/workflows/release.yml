@@ -65,7 +65,7 @@ jobs:
           echo "ver=${PYPROJECT_VER}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
 
-      - name: Build and pack @penguy-up/dsh-cua-linux
+      - name: Build and pack dsh-deepin-cua
         run: |
           mkdir -p dist /tmp/dsh-build-deps
           npm install --prefix /tmp/dsh-build-deps --no-save --ignore-scripts --no-audit --no-fund \
@@ -78,10 +78,10 @@ jobs:
           )
           rm -f packages/dsh-cua-linux/node_modules
           VER="${{ steps.version.outputs.ver }}"
-          cp "dist/penguy-up-dsh-cua-linux-${VER}.tgz" "dist/penguy-up-dsh-cua-linux.tgz"
-          tar -tzf "dist/penguy-up-dsh-cua-linux.tgz" | grep -q "^package/lib/index\.js$"
-          tar -tzf "dist/penguy-up-dsh-cua-linux.tgz" | grep -q "^package/cordis\.patch\.yml$"
-          tar -tzf "dist/penguy-up-dsh-cua-linux.tgz" | grep -q "^package/package\.json$"
+          cp "dist/dsh-deepin-cua-${VER}.tgz" "dist/dsh-deepin-cua.tgz"
+          tar -tzf "dist/dsh-deepin-cua.tgz" | grep -q "^package/lib/index\.js$"
+          tar -tzf "dist/dsh-deepin-cua.tgz" | grep -q "^package/cordis\.patch\.yml$"
+          tar -tzf "dist/dsh-deepin-cua.tgz" | grep -q "^package/package\.json$"
 
       - name: Build Python wheel
         run: |
@@ -99,7 +99,7 @@ jobs:
             gh release create "$TAG" dist/* --title "$TAG" --generate-notes
           fi
 
-      - name: Publish @penguy-up/dsh-cua-linux to npm
+      - name: Publish dsh-deepin-cua to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           VER: ${{ steps.version.outputs.ver }}
@@ -108,8 +108,8 @@ jobs:
             echo "Skipping npm publish: NPM_TOKEN secret is not configured."
             exit 0
           fi
-          if npm view "@penguy-up/dsh-cua-linux@${VER}" version >/dev/null 2>&1; then
-            echo "@penguy-up/dsh-cua-linux@${VER} is already published on npm; skipping."
+          if npm view "dsh-deepin-cua@${VER}" version >/dev/null 2>&1; then
+            echo "dsh-deepin-cua@${VER} is already published on npm; skipping."
             exit 0
           fi
-          npm publish "./dist/penguy-up-dsh-cua-linux-${VER}.tgz" --access public --provenance
+          npm publish "./dist/dsh-deepin-cua-${VER}.tgz" --access public --provenance

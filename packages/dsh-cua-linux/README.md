@@ -1,4 +1,4 @@
-# @penguy-up/dsh-cua-linux
+# dsh-deepin-cua
 
 Native Linux (Deepin 25 / 27 Treeland Wayland + AT-SPI2) Computer Use Agent (CUA) provider for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
 
@@ -32,7 +32,7 @@ sudo apt install python3-gi gir1.2-atspi-2.0
 2. Install the prebuilt plugin tarball via `dsh plugin add`:
 
 ```bash
-dsh plugin add https://github.com/penguy-up/linux-computer-use/releases/latest/download/penguy-up-dsh-cua-linux.tgz
+dsh plugin add https://github.com/penguy-up/linux-computer-use/releases/latest/download/dsh-deepin-cua.tgz
 ```
 
 3. Restart your DeepSeek Harness service/app, then open **Settings → Plugins → Computer Use** to verify system status.
@@ -44,12 +44,12 @@ dsh plugin add https://github.com/penguy-up/linux-computer-use/releases/latest/d
 ```json
 {
   "dependencies": {
-    "@penguy-up/dsh-cua-linux": "link:/path/to/linux-computer-use/packages/dsh-cua-linux"
+    "dsh-deepin-cua": "link:/path/to/linux-computer-use/packages/dsh-cua-linux"
   },
   "dsh": {
     "profile": {
       "bundles": [
-        "@penguy-up/dsh-cua-linux"
+        "dsh-deepin-cua"
       ]
     }
   }
@@ -75,4 +75,4 @@ deepin-computer-use --doctor
 
 - **4-Level Disruption**: Prefer Level 4 AT-SPI2 (`invoke`, `setValue`, `selectText`) before foreground activation (`app.activate()`) or system input (`useSystemInput: true`).
 - **Minimized Windows**: On Treeland Wayland, minimized windows suspend frame composition and return `WINDOW_MINIMIZED` on `screenshot()`; call `window.show()` first if needed.
-- **Cordis Bundle**: Declared via `dsh.bundle.patch` (`./cordis.patch.yml`), enabling `ui-cua` on Linux and mounting `cua-linux` (`@penguy-up/dsh-cua-linux`) with `agentPreset: ptc` and `offerSkill: true`.
+- **Cordis Bundle**: Declared via `dsh.bundle.patch` (`./cordis.patch.yml`), enabling `ui-cua` on Linux and mounting `cua-linux` (`dsh-deepin-cua`) with `agentPreset: ptc` and `offerSkill: true`.
