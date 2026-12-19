@@ -82,9 +82,19 @@ jobs:
           dbus-run-session -- sh -c '
             gsettings set org.gnome.desktop.interface toolkit-accessibility true
             /usr/libexec/at-spi-bus-launcher --launch-immediately &
-            exec .venv/bin/python tests/e2e/runner.py \
+            export DCU_E2E_DIALOG_TOOLKIT=gtk
+            .venv/bin/python tests/e2e/runner.py \
               --tier A --desktop isolated --backend labwc --shell both --smoke \
               --min-success 0.7 --json --out tests/e2e/out/e2e-results.jsonl
+            rc=$?
+            echo "=== Qt AT-SPI diagnostic pass (non-gating) ==="
+            DCU_E2E_DIALOG_TOOLKIT=qt .venv/bin/python tests/e2e/runner.py \
+              --tier A --desktop isolated --backend labwc --shell mcp \
+              --only T00,T05 --dialog-toolkit qt --json \
+              --out tests/e2e/out/e2e-results-qt-probe.jsonl || true
+            echo "=== fixture stderr (Qt a11y debug) ==="
+            cat tests/e2e/out/fixture-qt_dialog-*.stderr.log 2>/dev/null | tail -80 || true
+            exit $rc
           '
 
       - name: Upload E2E results
@@ -95,4 +105,6 @@ jobs:
           path: |
             tests/e2e/out/e2e-results.jsonl
             tests/e2e/out/REPORT.md
+            tests/e2e/out/e2e-results-qt-probe.jsonl
+            tests/e2e/out/fixture-*.stderr.log
           if-no-files-found: warn

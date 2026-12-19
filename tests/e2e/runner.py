@@ -68,6 +68,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--backend", default="auto",
                    choices=["auto", "labwc", "sway", "treeland", "weston"],
                    help="隔离桌面 headless 合成器后端")
+    p.add_argument("--dialog-toolkit", default="",
+                   choices=["", "auto", "qt", "gtk"],
+                   help="强制 dialog 别名的 toolkit（默认取 env DCU_E2E_DIALOG_TOOLKIT，否则 auto=按 PyQt5 可导性）")
     return p
 
 
@@ -306,7 +309,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if sel_err:
         print("usage error: " + sel_err, file=sys.stderr)
         return 3
-    if not pool:
+    only_ids = {x.strip() for x in (args.only or "").split(",") if x.strip()}
+    if not pool and "T00" not in only_ids:
+        # T00 是 runner 合成的探针记录，允许 --only T00 单独运行（只输出 T00）
         print("usage error: no tasks selected (registered="
               + str(len(e2e_tasks.TASKS)) + ")", file=sys.stderr)
         return 3
@@ -316,6 +321,30 @@ def main(argv: Optional[List[str]] = None) -> int:
         import tests.e2e.fixtures as fixtures_mod
     except Exception:
         fixtures_mod = None
+
+    # dialog 别名 toolkit 强制：--dialog-toolkit > env DCU_E2E_DIALOG_TOOLKIT > auto
+    dialog_toolkit = args.dialog_toolkit or os.environ.get("DCU_E2E_DIALOG_TOOLKIT", "").strip().lower() or "auto"
+    if dialog_toolkit not in ("auto", "qt", "gtk"):
+        print("usage error: invalid dialog toolkit: " + dialog_toolkit, file=sys.stderr)
+        return 3
+    dialog_kind: Optional[str] = None
+    if fixtures_mod is not None:
+        try:
+            # auto 口径：resolve("dialog") 按 PyQt5 可导性选择（返回 qt_dialog/gtk_dialog，
+            # 不会是 "dialog" 本身）；非 auto 时直接强制，忽略可导性（fixture 缺 toolkit
+            # 会在 1s 内以退出码 3 退出 → 相关任务 SKIP_ENV）。
+            base_fixture = fixtures_mod.resolve("dialog")
+            if dialog_toolkit != "auto":
+                base_fixture = "qt_dialog" if dialog_toolkit == "qt" else "gtk_dialog"
+            info = (getattr(fixtures_mod, "FIXTURES", {}) or {}).get(base_fixture) or {}
+            dialog_kind = str(info.get("toolkit") or ("qt" if base_fixture.startswith("qt") else "gtk"))
+            # 任务声明用别名 "dialog" 时改写为实际 fixture（副本，不动注册表）
+            pool = [dict(t) for t in pool]
+            for t in pool:
+                if t.get("fixture") == "dialog":
+                    t["fixture"] = base_fixture
+        except Exception:
+            dialog_kind = None
 
     # ── 探针 ─────────────────────────────────────────────────────
     probe_t0 = time.monotonic()
@@ -351,6 +380,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     # ── 驱动 ─────────────────────────────────────────────────────
     driver_env = _build_driver_env(desk)
+    # fixture 诊断：stderr 落盘 + 只开 Qt a11y 日志类（经 fixture_env 传给 fixture）
+    driver_env["DCU_E2E_FIXTURE_LOG_DIR"] = str(out_path.parent)
+    driver_env["QT_LOGGING_RULES"] = "qt.accessibility*=true"
     drivers, driver_errors = _start_drivers(shells, driver_env)
     if driver_errors:
         probe_error = (probe_error + "; " if probe_error else "") + "; ".join(driver_errors)
@@ -387,6 +419,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             k: geometry.get(k)
             for k in ("logical_width", "logical_height", "physical_width", "physical_height", "primary_scale")
         },
+        "dialog_toolkit": dialog_kind,
         "tasks_registered": len(e2e_tasks.TASKS),
     }
 
@@ -395,7 +428,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     records.append(_record(
         {"id": "T00", "title": "环境探针 + 能力矩阵", "group": "probe"},
         args.tier, "", t00_status,
-        ("caps=" + json.dumps(caps) + " a11y_enabled=" + str(dprobe.get("a11y_enabled")))
+        ("caps=" + json.dumps(caps) + " a11y_enabled=" + str(dprobe.get("a11y_enabled"))
+         + " dialog_toolkit=" + str(dialog_kind))
         if t00_status == "PASS" else str(probe_error),
         probe_elapsed, {}, [], fingerprint,
     ))

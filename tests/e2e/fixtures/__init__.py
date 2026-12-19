@@ -72,8 +72,11 @@ def launch(
     """在 ``env`` 描述的合成器会话里拉起 fixture，返回 Popen。
 
     - ``start_new_session=True``：进程组独立，teardown 可整组 terminate；
-    - stdout/stderr → DEVNULL：fixture 不向 stdout 打印任何内容，静默
-      本身就是口径的一部分（stdin 同样关闭，避免抢占组合键）；
+    - stdout → DEVNULL：fixture 不向 stdout 打印任何内容，静默本身就是
+      口径的一部分（stdin 同样关闭，避免抢占组合键）；
+    - stderr：``env["DCU_E2E_FIXTURE_LOG_DIR"]`` 非空时写
+      ``<dir>/fixture-<name>-<token>.stderr.log``（Qt a11y 诊断用），
+      未设置则 DEVNULL（维持原有静默口径）；
     - ``PYTHONPATH`` 注入仓库根并 ``cwd=`` 仓库根：模块路径统一为
       ``tests.e2e.fixtures.<mod>``，与 runner 从任何目录启动解耦。
     """
@@ -85,12 +88,25 @@ def launch(
     )
     cmd = [sys.executable, "-m", spec["module"], "--token", token]
     cmd.extend(extra_args or [])
-    return subprocess.Popen(
-        cmd,
-        env=child_env,
-        cwd=_REPO_ROOT,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        stdin=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    log_dir = (child_env.get("DCU_E2E_FIXTURE_LOG_DIR") or "").strip()
+    err_target = subprocess.DEVNULL
+    err_handle = None
+    if log_dir:
+        os.makedirs(log_dir, exist_ok=True)
+        err_path = os.path.join(log_dir, "fixture-" + name + "-" + token + ".stderr.log")
+        err_handle = open(err_path, "wb")
+        err_target = err_handle
+    try:
+        return subprocess.Popen(
+            cmd,
+            env=child_env,
+            cwd=_REPO_ROOT,
+            stdout=subprocess.DEVNULL,
+            stderr=err_target,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    finally:
+        # Popen 已 dup 出子进程侧 fd；父进程侧句柄用完即关，避免 fd 泄漏
+        if err_handle is not None:
+            err_handle.close()
