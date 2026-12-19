@@ -17,7 +17,7 @@ from ..config import wayland_env
 from ..input.keyboard import send_key_event
 from ..input.kill_switch import KillSwitchMonitor
 from ..input.pointer import mouse_down, mouse_up
-from ..proc_identity import matches_process_identity, read_process_start_time
+from ..proc_identity import is_session_locked, matches_process_identity, read_process_start_time
 from ..screenshot import capture_screenshot_raw
 from ..wayland.capture import capture_output_image, capture_window_image, is_window_copy_capture_safe
 from ..wayland.outputs import get_displays
@@ -253,7 +253,12 @@ class CuaHelperServer:
         if self._monitor is not None:
             self._monitor.mark_agent_input(duration_s)
 
+    def _assert_session_unlocked(self) -> None:
+        if is_session_locked():
+            raise HelperError("SESSION_LOCKED", "Desktop session is locked; refusing input dispatch")
+
     def _wait_for_input_gap(self) -> None:
+        self._assert_session_unlocked()
         if self._input_gap_ms <= 0:
             return
         if self._monitor is None or not self._monitor.is_connected or not self._monitor.has_active_notify:
@@ -613,7 +618,7 @@ class CuaHelperServer:
             "appLevelAccessibility": True,
             "systemInput": True,
             "keyboard": ["app", "window"],
-            "sessionLocked": False,
+            "sessionLocked": is_session_locked(),
             "methods": list(_ALL_METHODS),
             "coordinateSpace": "screenshot-pixels",
             "browser": False,
@@ -624,7 +629,7 @@ class CuaHelperServer:
         return {
             # @deepseek-ai/dsh-cua@0.3.0-rc.4 (lib/index.js systemPermissions) still validates z.discriminatedUnion("platform", ["darwin", "windows"])
             "platform": "windows",
-            "sessionLocked": False,
+            "sessionLocked": is_session_locked(),
             "captureAvailable": screen_ok,
             "elevated": os.geteuid() == 0,
             "helper": {

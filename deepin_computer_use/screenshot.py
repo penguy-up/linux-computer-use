@@ -115,7 +115,7 @@ def capture_screenshot_raw(
     quality: int = DEFAULT_JPEG_QUALITY,
     socket_path: Optional[str] = None,
 ) -> Tuple[bytes, str, int, int]:
-    """Capture raw screenshot bytes using grim stdout pipe (zero disk I/O) or DDE fallback.
+    """Capture raw screenshot bytes via native ext_image_copy_capture_v1, grim stdout pipe, or DDE fallback.
 
     Returns: (image_bytes, mime_type, original_width, original_height)
     """
@@ -126,6 +126,23 @@ def capture_screenshot_raw(
     is_jpeg = output_format.lower() in ("jpeg", "jpg")
     suffix = ".jpg" if is_jpeg else ".png"
     mime_type = "image/jpeg" if is_jpeg else "image/png"
+
+    # 0. Prefer native Wayland ext_image_copy_capture_v1 when capturing the full output
+    if geometry is None:
+        try:
+            native_res = capture_output_image(include_cursor=include_cursor, socket_path=socket_path)
+            img = native_res[0] if isinstance(native_res, tuple) else native_res
+            w, h = img.size
+            buf = io.BytesIO()
+            if is_jpeg:
+                img.convert("RGB").save(buf, format="JPEG", quality=quality)
+            else:
+                img.save(buf, format="PNG")
+            if socket_path is None:
+                _screen_size_cache = (w, h)
+            return buf.getvalue(), mime_type, w, h
+        except Exception:
+            pass
 
     # 1. Try grim '-' stdout pipe first (zero disk I/O)
     try:
